@@ -15,6 +15,10 @@ from ha_desktop import APP_ID, APP_NAME
 from ha_desktop.i18n import _
 from ha_desktop.resources import icon_path
 
+# notify-send blijft draaien tot er op de melding geklikt is of hij gesloten wordt; KDE bewaart
+# meldingen in de geschiedenis, dus dat kan uren duren. Houd alleen de nieuwste klikbaar.
+MAX_WAITING = 5
+
 
 class Notifier(QObject):
     # Pad of URL om te openen nadat de gebruiker op de melding klikte ("" = startpagina).
@@ -25,7 +29,7 @@ class Notifier(QObject):
         self._notify_send = shutil.which("notify-send")
         self.tray: QSystemTrayIcon | None = None
         self._tray_target = ""
-        self._procs: set[QProcess] = set()
+        self._procs: list[QProcess] = []
 
     def set_tray(self, tray: QSystemTrayIcon | None) -> None:
         self.tray = tray
@@ -47,24 +51,32 @@ class Notifier(QObject):
 
             def finished(*_: object, proc: QProcess = proc) -> None:
                 out = bytes(proc.readAllStandardOutput().data()).decode(errors="ignore").strip()
-                self._procs.discard(proc)
+                if proc in self._procs:
+                    self._procs.remove(proc)
                 proc.deleteLater()
                 if out == "default":
                     self.clicked.emit(target)
 
             proc.finished.connect(finished)
-            self._procs.add(proc)
+            self._procs.append(proc)
             proc.start()
+            while len(self._procs) > MAX_WAITING:
+                self._stop(self._procs.pop(0))
         elif self.tray and self.tray.isVisible():
             self._tray_target = target
             self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 10_000)
 
     def close_all(self) -> None:
-        for proc in list(self._procs):
-            proc.finished.disconnect()
-            proc.kill()
-            proc.waitForFinished(500)
-        self._procs.clear()
+        while self._procs:
+            self._stop(self._procs.pop())
+
+    @staticmethod
+    def _stop(proc: QProcess) -> None:
+        # De melding zelf blijft staan; alleen klikken opent dan niets meer.
+        proc.finished.disconnect()
+        proc.kill()
+        proc.waitForFinished(500)
+        proc.deleteLater()
 
 
 def notification_target(event: dict) -> str:

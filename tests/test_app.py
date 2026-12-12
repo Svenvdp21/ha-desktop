@@ -676,5 +676,69 @@ class QuickTests(unittest.TestCase):
         self.assertEqual(items["switch.led"].checkState(), Qt.CheckState.Unchecked)
 
 
+class MemoryTests(unittest.TestCase):
+    """Verborgen in het systeemvak hoort de app zo weinig mogelijk geheugen te gebruiken."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["HA_DESKTOP_CONFIG_DIR"] = self.tmp.name
+        os.environ["HA_DESKTOP_DATA_DIR"] = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_page_frozen_and_discarded_when_hidden(self):
+        from types import SimpleNamespace
+
+        from PySide6.QtWebEngineCore import QWebEnginePage
+
+        from ha_desktop.app import MainWindow
+        from ha_desktop.webview import make_profile
+
+        S = QWebEnginePage.LifecycleState
+        ha = FakeHA()
+        config = Config(server_url=ha.url)
+        fake = SimpleNamespace(config=config, api=HaApi(config), tokens=None, profile=make_profile(app),
+                               onboarding_finished=lambda: None, open_settings=lambda: None, quit=lambda: None)
+        win = MainWindow(fake)
+        _keep.extend([ha, fake, win])
+
+        # Verborgen gestart (--hidden): nog niets laden, dus ook geen renderproces.
+        win.show_browser()
+        self.assertTrue(win.view.url().isEmpty())
+        win.show()
+        wait_until(lambda: not win.view.url().isEmpty())
+        page = win.view.page()
+        wait_until(lambda: page.renderProcessPid() > 0)
+
+        win.hide()
+        wait_until(lambda: page.lifecycleState() == S.Frozen)
+        win._discard_timer.timeout.emit()
+        wait_until(lambda: page.lifecycleState() == S.Discarded)
+        self.assertEqual(page.renderProcessPid(), 0)
+
+        win.show()
+        wait_until(lambda: page.lifecycleState() == S.Active and page.renderProcessPid() > 0)
+        self.assertFalse(win._discard_timer.isActive())
+        win.hide()
+        win.view.setPage(None)
+
+    def test_waiting_notifications_capped(self):
+        from ha_desktop import notifier as notifier_module
+
+        script = Path(self.tmp.name) / "notify-send"
+        script.write_text("#!/bin/sh\nexec sleep 30\n")
+        script.chmod(0o755)
+        n = notifier_module.Notifier()
+        n._notify_send = str(script)
+        for i in range(notifier_module.MAX_WAITING + 3):
+            n.show("t", str(i))
+        self.assertEqual(len(n._procs), notifier_module.MAX_WAITING)
+        procs = list(n._procs)
+        n.close_all()
+        self.assertEqual(n._procs, [])
+        self.assertTrue(all(p.state() == p.ProcessState.NotRunning for p in procs))
+
+
 if __name__ == "__main__":
     unittest.main()

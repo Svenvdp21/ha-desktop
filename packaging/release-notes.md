@@ -1,12 +1,14 @@
 ## ✨ New / Nieuw
 
-**Quick controls:** right-click the icon in the system tray for tiles like in Home Assistant,
-to switch and dim your lights without opening the app. Arrange them yourself under
-*Settings → Quick controls → Design…*.
+**Lighter:** when the app is hidden in the system tray, the Home Assistant page is paused
+right away and unloaded from memory after 5 minutes: about 60% less RAM (≈ 530 MB in our
+test). It reloads by itself when you open the window. Notifications no longer leave
+processes running in the background.
 
-**Snelbediening:** klik met rechts op het icoon in het systeemvak voor tegels zoals in Home
-Assistant, om je lampen te schakelen en dimmen zonder de app te openen. Deel ze zelf in via
-*Instellingen → Snelbediening → Ontwerpen…*.
+**Lichter:** staat de app verborgen in het systeemvak, dan wordt de Home Assistant-pagina
+meteen gepauzeerd en na 5 minuten uit het geheugen gehaald: zo'n 60% minder RAM (≈ 530 MB
+in onze test). Bij openen laadt hij vanzelf weer. Meldingen laten geen processen meer op de
+achtergrond draaien.
 
 ## 📦 Downloads
 

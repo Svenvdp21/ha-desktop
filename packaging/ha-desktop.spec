@@ -2,7 +2,7 @@
 
 Name:           ha-desktop
 # Houd gelijk aan __version__ in ha_desktop/__init__.py (de tests controleren dat).
-Version:        0.5.1
+Version:        0.5.2
 Release:        1%{?dist}
 Summary:        Unofficial Home Assistant desktop app with notifications
 # Code: MIT. Het meegeleverde logo is een merk van de Open Home Foundation
@@ -63,6 +63,10 @@ desktop-file-validate "%{buildroot}%{_datadir}/applications/%{app_id}.desktop"
 %{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg
 
 %changelog
+* Sat Dec 12 2026 Sven <nordicnode26@gmail.com> - 0.5.2-1
+- Veel minder geheugen als de app verborgen in het systeemvak staat
+- Meldingen houden geen achtergrondprocessen meer open
+
 * Sun Nov 01 2026 Sven <nordicnode26@gmail.com> - 0.5.1-1
 - Meldingen blijven werken na een herstart van Home Assistant
 - Te bouwen met Fedora COPR

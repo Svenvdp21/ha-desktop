@@ -11,6 +11,7 @@ import sys
 from PySide6.QtCore import QLibraryInfo, QLocale, QRect, QSize, QTimer, QTranslator, Qt
 from PySide6.QtGui import QAction, QCursor, QKeySequence, QShortcut
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -41,6 +42,9 @@ from ha_desktop.webview import HaView, make_profile
 log = logging.getLogger(__name__)
 
 RETRY_SECONDS = 10
+# Verborgen venster (systeemvak): de pagina meteen pauzeren en na deze tijd helemaal
+# uit het geheugen halen. Bij weer tonen laadt Qt hem vanzelf opnieuw.
+DISCARD_AFTER_MS = 5 * 60_000
 INSTANCE_KEY = f"{APP_ID}-{getpass.getuser()}"
 
 
@@ -141,6 +145,11 @@ class MainWindow(QMainWindow):
         for key, slot in shortcuts:
             QShortcut(QKeySequence(key), self, activated=slot)
 
+        # Pagina pas laden als het venster echt zichtbaar is (bijv. niet bij --hidden).
+        self._deferred: str | None = None
+        self._discard_timer = QTimer(self, singleShot=True, interval=DISCARD_AFTER_MS)
+        self._discard_timer.timeout.connect(lambda: self._set_page_state(QWebEnginePage.LifecycleState.Discarded))
+
     def _make_banner(self) -> QFrame:
         banner = QFrame()
         banner.setObjectName("banner")
@@ -176,7 +185,52 @@ class MainWindow(QMainWindow):
         self.error.stop()
         self.stack.setCurrentWidget(self.browser_page)
         self.update_banner()
-        self.view.open_path(target)
+        if self.isVisible() and not self.isMinimized():
+            self._deferred = None
+            self.view.open_path(target)
+        else:
+            self._deferred = target
+
+    # -- geheugen sparen als het venster verborgen is ---------------------------
+
+    def _set_page_state(self, state) -> None:
+        page = self.view.page()
+        # Qt staat Frozen/Discarded alleen toe voor een onzichtbare pagina.
+        if page and not page.isVisible() and page.lifecycleState() != state:
+            if state == QWebEnginePage.LifecycleState.Frozen and \
+                    page.lifecycleState() == QWebEnginePage.LifecycleState.Discarded:
+                return
+            page.setLifecycleState(state)
+
+    def _went_away(self) -> None:
+        self.error.stop()
+        # Eerst laten verwerken dat de pagina onzichtbaar is, dan bevriezen (geen CPU meer).
+        QTimer.singleShot(0, lambda: self._set_page_state(QWebEnginePage.LifecycleState.Frozen))
+        self._discard_timer.start()
+
+    def _came_back(self) -> None:
+        self._discard_timer.stop()
+        if self._deferred is not None and self.stack.currentWidget() is self.browser_page:
+            target, self._deferred = self._deferred, None
+            self.view.open_path(target)
+        elif self.stack.currentWidget() is self.error:
+            self.view.reload()  # Meteen opnieuw proberen in plaats van af te tellen.
+        # Een bevroren/verwijderde pagina wordt door Qt zelf weer actief (en zo nodig herladen).
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if not self.isVisible():
+            self._went_away()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self.isMinimized():
+            self._came_back()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == event.Type.WindowStateChange:
+            self._went_away() if self.isMinimized() else self._came_back()
 
     def _load_failed(self, message: str) -> None:
         if self.stack.currentWidget() is self.onboarding:
@@ -184,6 +238,8 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.error)
         self.error.show_error(_("{url} can't be reached.").format(url=self.app.config.server_url)
                               + f"<br><small>{message}</small>")
+        if not self.isVisible() or self.isMinimized():
+            self.error.stop()  # Niet op de achtergrond blijven herladen; bij tonen opnieuw.
 
     def _load_finished(self, ok: bool) -> None:
         if ok and self.stack.currentWidget() is self.error:
