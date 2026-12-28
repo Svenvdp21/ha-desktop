@@ -2,7 +2,7 @@
 
 Een tegel toont icoon, naam en status. Klikken schakelt; helderheid, positie, volume en
 temperatuur stel je in door horizontaal over de tegel te slepen (of met pijltje
-links/rechts). Aantal kolommen en tegelgrootte kiest de gebruiker (designer.py).
+links/rechts). Rechtsklikken op een tegel geeft hem een andere naam. Aantal kolommen en tegelgrootte kiest de gebruiker (designer.py).
 
 Waar het paneel verschijnt (panel_mode):
 - "popup": Windows, macOS en X11. Naast het tray-icoon; sluit als je ernaast klikt.
@@ -170,6 +170,7 @@ class Tile(QWidget):
         if self._slider():
             lines.append(_("Drag sideways to dim") if domain(self.entity_id) == "light"
                          else _("Drag sideways to adjust"))
+        lines.append(_("Right-click to rename"))
         self.setToolTip("\n".join(lines))
         # Een sensor lees je alleen af: geen handje en niet aan te klikken.
         usable = self._usable()
@@ -364,6 +365,7 @@ class QuickPanel(QFrame):
     open_requested = Signal()
     settings_requested = Signal()
     design_requested = Signal()
+    rename_requested = Signal(object)  # tegel uit de indeling (dict)
     quit_requested = Signal()
 
     def __init__(self, client: QuickClient, mode: str | None = None) -> None:
@@ -562,6 +564,17 @@ class QuickPanel(QFrame):
             elif self._was_active and self.isVisible():
                 self.hide()
 
-    def _request(self, signal) -> None:
+    def contextMenuEvent(self, event) -> None:
+        """Rechtsklik op een tegel: hernoemen. Hier en niet in Tile, want een tegel die
+        niet beschikbaar is krijgt zelf geen muisklikken."""
+        view = self.scroll.viewport()
+        if not view.rect().contains(view.mapFromGlobal(event.globalPos())):
+            return  # daar kan een weggescrolde tegel onder zitten
+        for tile in self.tiles:
+            if tile.rect().contains(tile.mapFromGlobal(event.globalPos())):
+                self._request(self.rename_requested, tile.entry)
+                return
+
+    def _request(self, signal, *args) -> None:
         self.close()
-        signal.emit()
+        signal.emit(*args)

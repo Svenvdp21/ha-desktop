@@ -210,6 +210,11 @@ class LayoutEditor(QDialog):
         tools = QHBoxLayout()
         add = QPushButton(_("Add section"))
         add.clicked.connect(self._add_section)
+        self.rename = QPushButton(_("Rename"))
+        self.rename.setToolTip(_("Clear the name to use the one from Home Assistant again."))
+        self.rename.clicked.connect(self._rename)
+        self.rename.setEnabled(False)
+        self.tree.currentItemChanged.connect(lambda item, _previous: self.rename.setEnabled(item is not None))
         up = QPushButton(_("Up"))
         up.clicked.connect(lambda: self._move(-1))
         down = QPushButton(_("Down"))
@@ -226,7 +231,7 @@ class LayoutEditor(QDialog):
                                   "and scenes in it."))
         self.by_area.clicked.connect(self._arrange_by_area)
         self.by_area.setEnabled(False)
-        for button in (add, up, down, remove, clear):
+        for button in (add, self.rename, up, down, remove, clear):
             tools.addWidget(button)
         tools.addStretch(1)
         tools.addWidget(self.by_area)
@@ -423,6 +428,12 @@ class LayoutEditor(QDialog):
         self.tree.blockSignals(False)
         self.tree.setCurrentItem(section)
         self.tree.editItem(section, 0)
+
+    def _rename(self) -> None:
+        item = self.tree.currentItem()
+        if item is not None:
+            self.tree.setFocus()
+            self.tree.editItem(item, 0)
 
     def _move(self, step: int) -> None:
         item = self.tree.currentItem()

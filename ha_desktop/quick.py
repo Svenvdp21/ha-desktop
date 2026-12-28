@@ -12,6 +12,7 @@ QuickClient houdt via subscribe_entities live de status bij en roept acties aan
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 
 from PySide6.QtCore import QDateTime, QLocale, QObject, Qt, Signal
@@ -386,6 +387,28 @@ def clean_layout(raw: object) -> list[dict]:
         sections.append({"name": str(section.get("name") or ""), "icon": str(section.get("icon") or ""),
                          "entities": entities})
     return sections
+
+
+def rename_tile(raw: object, entry: dict, name: str) -> object:
+    """Kopie van de indeling uit config.json met een andere naam voor deze tegel ("" = naam uit HA).
+
+    Al het andere blijft staan zoals het is, ook wat clean_layout zou weglaten. Staat het
+    apparaat er vaker in met dezelfde naam, dan krijgen al die tegels de nieuwe naam.
+    """
+    def key(tile: dict) -> tuple[str, str]:
+        return str(tile.get("entity_id", "")), str(tile.get("name") or "")
+
+    layout = copy.deepcopy(raw)
+    for section in layout if isinstance(layout, list) else []:
+        tiles = section.get("entities") if isinstance(section, dict) else None
+        for tile in tiles if isinstance(tiles, list) else []:
+            if not isinstance(tile, dict) or key(tile) != key(entry) or key(tile)[1] == name:
+                continue
+            if name:
+                tile["name"] = name
+            else:
+                tile.pop("name", None)
+    return layout
 
 
 def layout_entity_ids(layout: list[dict]) -> list[str]:

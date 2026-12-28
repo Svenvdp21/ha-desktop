@@ -2,7 +2,7 @@
 
 Name:           ha-desktop
 # Houd gelijk aan __version__ in ha_desktop/__init__.py (de tests controleren dat).
-Version:        0.5.3
+Version:        0.5.4
 Release:        1%{?dist}
 Summary:        Unofficial Home Assistant desktop app with notifications
 # Code: MIT. Het meegeleverde logo is een merk van de Open Home Foundation
@@ -63,6 +63,10 @@ desktop-file-validate "%{buildroot}%{_datadir}/applications/%{app_id}.desktop"
 %{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg
 
 %changelog
+* Mon Dec 28 2026 Sven <nordicnode26@gmail.com> - 0.5.4-1
+- Tegels in de snelbediening hernoemen: rechtsklik, of de knop in de ontwerper
+- KDE: paneel komt weer bij het systeemvak als het KWin-script vervangen was
+
 * Mon Dec 28 2026 Sven <nordicnode26@gmail.com> - 0.5.3-1
 - Snelbediening aanpassen via het potlood; kolommen, tegelgrootte en alles uitvinken
 - Tegels voor rolluiken, thermostaten, mediaspelers en sensoren

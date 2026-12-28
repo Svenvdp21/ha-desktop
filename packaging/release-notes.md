@@ -1,14 +1,12 @@
 ## ✨ New / Nieuw
 
-**Customizable quick controls:** the pencil opens the designer right away. Choose 1 to 4
-columns and compact, normal or large tiles, filter devices by type or untick everything
-and start over. New tiles: covers, thermostats, media players and sensors. On low screens the
-Save button in Settings now stays visible.
+**Rename tiles:** right-click a tile in the quick controls to give it your own name, or use the
+new Rename button in the designer. Leave the name empty to use the one from Home Assistant
+again. On KDE Plasma the panel now recovers if its placement script was replaced.
 
-**Snelbediening aanpassen:** het potlood opent meteen de ontwerper. Kies 1 tot 4 kolommen en
-compacte, normale of grote tegels, filter op soort of vink alles uit en begin opnieuw.
-Nieuwe tegels: rolluiken, thermostaten, mediaspelers en sensoren. Op lage schermen blijft
-Opslaan in Instellingen nu in beeld.
+**Tegels hernoemen:** klik met rechts op een tegel in de snelbediening om hem een eigen naam te
+geven, of gebruik de nieuwe knop Hernoemen in de ontwerper. Laat de naam leeg voor de naam uit
+Home Assistant. Op KDE Plasma herstelt het paneel zich nu als het plaatsingsscript vervangen was.
 
 ## 📦 Downloads
 

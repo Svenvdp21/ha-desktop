@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMenu,
@@ -37,7 +38,7 @@ from ha_desktop.notifier import Notifier, notification_target
 from ha_desktop.onboarding import Onboarding, _card, _title, _wrap
 from ha_desktop.panel import QuickPanel, context_panel
 from ha_desktop.push import PushClient
-from ha_desktop.quick import QuickClient
+from ha_desktop.quick import QuickClient, entity_name, rename_tile
 from ha_desktop.resources import app_icon
 from ha_desktop.settings import SettingsDialog
 from ha_desktop.webview import HaView, make_profile
@@ -363,6 +364,7 @@ class HaDesktop:
             self._panel.open_requested.connect(self.show_window)
             self._panel.settings_requested.connect(self.open_settings)
             self._panel.design_requested.connect(self.design_quick)
+            self._panel.rename_requested.connect(self.rename_quick)
             self._panel.quit_requested.connect(self.quit)
         return self._panel
 
@@ -411,6 +413,31 @@ class HaDesktop:
         if accepted or editor.token_saved:
             self.restart_quick()
         editor.deleteLater()
+
+    def rename_quick(self, entry: dict) -> None:
+        """Rechtsklik op een tegel: andere naam, of leeg voor die uit Home Assistant."""
+        cfg = self.config
+        if not cfg.is_configured or self._dialog_open():
+            return
+        server, entity_id = cfg.server_url, entry["entity_id"]
+        # Nu opvragen: valt de verbinding intussen weg, dan is de naam uit HA onbekend.
+        original = entity_name(entity_id, self.quick.states.get(entity_id))
+        dialog = QInputDialog()
+        dialog.setWindowTitle(_("Rename — {app}").format(app=APP_NAME))
+        dialog.setLabelText(_("New name for “{name}”.\nLeave empty for the name from Home Assistant.").format(
+            name=original))
+        dialog.setTextValue(entry.get("name") or original)
+        dialog.setOkButtonText(_("OK"))
+        dialog.setCancelButtonText(_("Cancel"))
+        dialog.resize(420, dialog.sizeHint().height())
+        if self._run_dialog(dialog) and cfg.server_url == server:
+            name = dialog.textValue().strip()
+            layout = rename_tile(cfg.quick_layout, entry, "" if name == original else name)
+            if layout != cfg.quick_layout:
+                cfg.quick_layout = layout
+                cfg.save()
+                self.restart_quick()
+        dialog.deleteLater()
 
     def _dialog_open(self) -> bool:
         """Staat er al een venster open? Haal dat dan naar voren."""

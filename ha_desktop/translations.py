@@ -79,6 +79,10 @@ NL = {
     "Off": "Uit",
     "Drag sideways to dim": "Sleep opzij om te dimmen",
     "Drag sideways to adjust": "Sleep opzij om bij te stellen",
+    "Right-click to rename": "Rechtsklik om te hernoemen",
+    "Rename — {app}": "Hernoemen — {app}",
+    "New name for “{name}”.\nLeave empty for the name from Home Assistant.":
+        "Nieuwe naam voor “{name}”.\nLaat leeg voor de naam uit Home Assistant.",
     "Customize…": "Aanpassen…",
     "Close": "Sluiten",
     "Connecting…": "Verbinden…",
@@ -98,6 +102,9 @@ NL = {
         "Sleep om de volgorde te wijzigen. Dubbelklik op een naam of icoon om die aan te passen; "
         "iconen zijn Material Design Icons zoals <code>mdi:sofa</code>, net als in Home Assistant.",
     "Add section": "Sectie toevoegen",
+    "Rename": "Hernoemen",
+    "Clear the name to use the one from Home Assistant again.":
+        "Maak de naam leeg om weer die uit Home Assistant te gebruiken.",
     "Up": "Omhoog",
     "Down": "Omlaag",
     "Remove": "Verwijderen",

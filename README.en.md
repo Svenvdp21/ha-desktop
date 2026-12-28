@@ -206,7 +206,7 @@ Control your lights without opening the main window, with tiles like in Home Ass
    compact, normal or large tiles.
 3. Right-click the icon in the system tray: the panel with tiles appears right away, with
    **Open**, **Settings** and **Quit** at the bottom. Click a tile to toggle it, drag sideways
-   to dim, or to adjust position, volume or temperature.
+   to dim, or to adjust position, volume or temperature. Right-click a tile to rename it.
 
 Quick controls use the same token as notifications; if you don't have one yet, paste it in
 the design window.

@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
 
 from ha_desktop.config import cache_dir
 
@@ -107,15 +108,24 @@ def script(caption: str) -> str:
             .replace("__GAP__", str(GAP)))
 
 
+def _written(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
 def place(caption: str) -> bool:
     """Zorg dat KWin het venster met deze titel bij de muis zet, nu en elke keer dat het verschijnt."""
     global _loaded
-    if _loaded and _call("isScriptLoaded", PLUGIN) == [True]:
-        return True  # draait al (na een herstart van KWin niet meer: dan opnieuw laden)
-    path = cache_dir() / "kwin-panel.js"
+    path, source = cache_dir() / "kwin-panel.js", script(caption)
+    if _loaded and _written(path) == source and _call("isScriptLoaded", PLUGIN) == [True]:
+        # Draait al. Na een herstart van KWin niet meer, en een ander proces van de app kan
+        # het vervangen hebben (dan staat er een ander proces-ID in): dan opnieuw laden.
+        return True
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(script(caption), encoding="utf-8")
+        path.write_text(source, encoding="utf-8")
     except OSError as exc:
         log.warning("KWin-script niet opgeslagen: %s", exc)
         return False

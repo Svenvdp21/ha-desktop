@@ -11,9 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PySide6.QtCore import QEventLoop, QPoint, QRect, QSize, QTimer, Qt  # noqa: E402
-from PySide6.QtGui import QColor  # noqa: E402
+from PySide6.QtGui import QColor, QContextMenuEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLabel, QToolButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QToolButton  # noqa: E402
 
 from fake_ha import REGISTRY, STATES, TOKEN, WEBHOOK, FakeHA  # noqa: E402
 import ast  # noqa: E402
@@ -33,8 +33,8 @@ from ha_desktop.push import PushClient  # noqa: E402
 from ha_desktop.settings import SettingsDialog  # noqa: E402
 from ha_desktop.quick import (  # noqa: E402
     AMBER, BLUE, CYAN, DEFAULT_ICONS, QuickClient, apply_event, brightness_pct, clean_layout,
-    clean_columns, clean_size, click_service, entity_icon, is_on, layout_by_area, layout_entity_ids, number_text, short_text, slider,
-    state_text, tile_color,
+    clean_columns, clean_size, click_service, entity_icon, is_on, layout_by_area, layout_entity_ids, number_text,
+    rename_tile, short_text, slider, state_text, tile_color,
 )
 
 app = QApplication.instance() or QApplication([])
@@ -440,6 +440,23 @@ class QuickHelperTests(unittest.TestCase):
         pos = panel_position(QRect(10, 1050, 24, 24), size, QRect(0, 0, 1920, 1040))
         self.assertEqual(pos.x(), 0)
 
+    def test_kwin_script_replaced(self):
+        """Een ander proces van de app verving het script: opnieuw laden."""
+        calls = []
+
+        def call(method, *args):
+            calls.append(method)
+            return {"isScriptLoaded": [True], "loadScript": [1]}.get(method, [])
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(kwin, "cache_dir", lambda: Path(tmp)), \
+                mock.patch.object(kwin, "_call", call), mock.patch.object(kwin, "_loaded", False):
+            for replaced, loads in ((False, True), (False, False), (True, True), (False, False)):
+                if replaced:
+                    (Path(tmp) / "kwin-panel.js").write_text("ander proces", encoding="utf-8")
+                calls.clear()
+                self.assertTrue(kwin.place("Snel"))
+                self.assertEqual("loadScript" in calls, loads)
+
     def test_kwin_script(self):
         script = kwin.script('Snel — "x"')
         self.assertIn(f'const CAPTION = "Snel \\u2014 \\"x\\"", PID = {os.getpid()}, GAP = 8;', script)
@@ -828,6 +845,108 @@ class QuickTests(unittest.TestCase):
             fake.design_quick()
         saved = Config.load()
         self.assertEqual((saved.quick_layout, saved.quick_columns, saved.quick_size), ([], 3, "compact"))
+
+    def test_rename_tile(self):
+        fake = self._app()
+        tv, lamp = {"entity_id": "switch.tv", "icon": "mdi:television"}, {"entity_id": "light.woonkamer", "name": "Lamp"}
+        layout = [{"name": "Oud", "icon": "mdi:sofa", "later": 1, "entities": [
+            {**tv, "name": None, "later": [2]}, lamp, "kapot", {"entity_id": "onbekend.x"}]},
+            "kapot", {"name": "Leeg"}, {"entities": "kapot"}]
+        path = Path(self.tmp.name) / "config.json"
+        # Zoals 0.5.3 hem schrijft, met alles anders dan standaard.
+        raw = {**json.loads(path.read_text(encoding="utf-8")), "quick_layout": layout, "quick_columns": 3,
+               "quick_size": "compact", "zoom": 1.25, "trusted_hosts": ["ha.example"], "webhook_id": "wh"}
+        path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+        fake.config = Config.load()
+        fake.config.save()
+        before = path.read_bytes()
+        self.assertEqual(json.loads(before), raw)
+        self.client.states["switch.tv"] = {"state": "off", "attributes": {"friendly_name": "Stopcontact tv"}}
+
+        def rename(text, ok=1, entry=tv, during=lambda: None):
+            def run(dialog):
+                self.assertIs(fake._dialog, dialog)
+                if text is not None:
+                    dialog.setTextValue(text)
+                during()
+                return ok
+            with mock.patch("ha_desktop.app.QInputDialog.exec", run), \
+                    mock.patch.object(fake, "restart_quick") as restart:
+                fake.rename_quick(entry)
+            self.assertIsNone(fake._dialog)
+            return restart.called
+
+        # Annuleren, niets wijzigen of de naam uit HA: het bestand blijft gelijk.
+        for text, ok in (("Tv", 0), (None, 1), (" ", 1), ("Stopcontact tv", 1)):
+            self.assertFalse(rename(text, ok))
+            self.assertEqual(path.read_bytes(), before)
+        # Verbinding weg terwijl het venster openstaat: de naam uit HA wordt geen eigen naam.
+        self.assertFalse(rename(None, during=self.client.states.clear))
+        self.assertEqual(path.read_bytes(), before)
+
+        self.assertTrue(rename("  Televisie "))
+        raw["quick_layout"][0]["entities"][0]["name"] = "Televisie"
+        self.assertEqual(json.loads(path.read_bytes()), raw)
+        self.assertTrue(rename("", entry={**tv, "name": "Televisie"}))
+        del raw["quick_layout"][0]["entities"][0]["name"]
+        self.assertEqual(json.loads(path.read_bytes()), raw)
+
+        before = path.read_bytes()
+        self.assertFalse(rename("X", during=lambda: setattr(fake.config, "server_url", "http://nieuw.example")))
+        self.assertEqual(path.read_bytes(), before)
+        fake._dialog = mock.Mock()
+        with mock.patch("ha_desktop.app.QInputDialog", side_effect=AssertionError):
+            fake.rename_quick(tv)
+        # Twee keer hetzelfde apparaat: alleen tegels met dezelfde naam.
+        twice = [{"entities": [dict(lamp), dict(lamp), {"entity_id": "light.woonkamer", "name": "B"}]}]
+        self.assertEqual([e["name"] for e in rename_tile(twice, lamp, "A")[0]["entities"]], ["A", "A", "B"])
+        self.assertEqual(rename_tile(None, lamp, "A"), None)
+
+    def test_rename_from_panel_and_designer(self):
+        self._connect()
+        panel = QuickPanel(self.client, mode="window")
+        _keep.append(panel)
+        asked = []
+        panel.rename_requested.connect(asked.append)
+        calls = len(self.calls)
+        # Ook een tegel die niet beschikbaar is.
+        self.client.states["switch.tv"]["state"] = "unavailable"
+        for n in (0, 1):
+            panel.popup(QRect(10, 10, 1, 1))
+            tile = panel.tiles[n]
+            self.assertEqual(tile.isEnabled(), n == 0)
+            self.assertIn("rename", tile.toolTip())
+            target = tile if tile.isEnabled() else tile.parentWidget()
+            pos = tile.mapToGlobal(tile.rect().center())
+            QApplication.sendEvent(target, QContextMenuEvent(
+                QContextMenuEvent.Reason.Mouse, target.mapFromGlobal(pos), pos))
+            self.assertFalse(panel.isVisible())
+        self.assertEqual([e["entity_id"] for e in asked], ["light.woonkamer", "switch.tv"])
+        self.assertEqual(len(self.calls), calls)
+        # Weggescrolde tegel onder de knoppen: niet hernoemen.
+        panel.popup(QRect(10, 10, 1, 1))
+        panel.scroll.setFixedHeight(20)
+        QApplication.processEvents()
+        tile = panel.tiles[-1]
+        pos = tile.mapToGlobal(tile.rect().center())
+        QApplication.sendEvent(panel, QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse, panel.mapFromGlobal(pos), pos))
+        self.assertEqual(len(asked), 2)
+        panel.close()
+
+        editor = LayoutEditor(self.config, self.api, FakeTokens(None), self.LAYOUT)
+        _keep.append(editor)
+        editor.show()
+        editor._rename()  # niets gekozen
+        self.assertFalse(editor.rename.isEnabled())
+        editor.tree.setCurrentItem(editor.tree.topLevelItem(0).child(0))
+        editor.rename.click()
+        field = editor.tree.findChild(QLineEdit)
+        field.setText("Grote lamp")
+        QTest.keyClick(field, Qt.Key.Key_Return)
+        QApplication.processEvents()
+        self.assertEqual(editor.layout()[0]["entities"][0]["name"], "Grote lamp")
+        editor.close()
 
     def test_settings_fit_low_screen(self):
         push = PushClient(self.config)

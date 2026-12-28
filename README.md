@@ -206,7 +206,8 @@ Bedien je lampen zonder het hoofdvenster te openen, met tegels zoals in Home Ass
    compacte, normale of grote tegels.
 3. Klik met rechts op het icoon in het systeemvak: het paneel met tegels verschijnt meteen,
    met onderin **Openen**, **Instellingen** en **Afsluiten**. Klik op een tegel om te schakelen,
-   sleep opzij om te dimmen of om positie, volume of temperatuur bij te stellen.
+   sleep opzij om te dimmen of om positie, volume of temperatuur bij te stellen. Klik met rechts
+   op een tegel om hem te hernoemen.
 
 De snelbediening gebruikt hetzelfde token als de meldingen; heb je dat nog niet, plak het dan
 in het ontwerpvenster.
