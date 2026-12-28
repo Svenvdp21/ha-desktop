@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import getpass
 import logging
 import os
@@ -14,6 +15,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -28,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from ha_desktop import APP_ID, APP_NAME, __version__, kwin
 from ha_desktop.config import Config, TokenStore
+from ha_desktop.designer import LayoutEditor
 from ha_desktop.haapi import HaApi
 from ha_desktop.i18n import _, language
 from ha_desktop.notifier import Notifier, notification_target
@@ -275,6 +278,8 @@ class HaDesktop:
         self.notifier = Notifier()
         self.quick = QuickClient(self.config)
         self._panel: QuickPanel | None = None
+        # Instellingen of ontwerper; nooit allebei, anders overschrijft de een de indeling van de ander.
+        self._dialog: QDialog | None = None
         self.tray: QSystemTrayIcon | None = None
 
         self.window = MainWindow(self)
@@ -312,7 +317,7 @@ class HaDesktop:
             menu = QMenu()
             if context_panel():
                 # KDE: Qt geeft de rechtsklik niet door, wel dat het menu open wil. Leeg toont Plasma het niet.
-                menu.aboutToShow.connect(lambda: self.panel.toggle(self._panel_anchor()))
+                menu.aboutToShow.connect(self._toggle_panel)
             else:
                 menu.addAction(QAction(_("Quick controls…"), menu, triggered=self.open_panel))
                 menu.addSeparator()
@@ -335,7 +340,7 @@ class HaDesktop:
             else:
                 self.show_window()
         elif reason == Reason.Context and self.tray.contextMenu() is None:
-            self.panel.toggle(self._panel_anchor())
+            self._toggle_panel()
 
     def show_window(self) -> None:
         self.window.show()
@@ -357,13 +362,19 @@ class HaDesktop:
             self._panel = QuickPanel(self.quick)
             self._panel.open_requested.connect(self.show_window)
             self._panel.settings_requested.connect(self.open_settings)
+            self._panel.design_requested.connect(self.design_quick)
             self._panel.quit_requested.connect(self.quit)
         return self._panel
+
+    def _toggle_panel(self) -> None:
+        # Een open dialoog blokkeert het paneel; haal dan liever die dialoog naar voren.
+        if not self._dialog_open():
+            self.panel.toggle(self._panel_anchor())
 
     def open_panel(self) -> None:
         anchor = self._panel_anchor()
         # Pas tonen als het tray-menu helemaal dicht is, anders sluit de popup meteen weer.
-        QTimer.singleShot(0, lambda: self.panel.popup(anchor))
+        QTimer.singleShot(0, lambda: self._dialog_open() or self.panel.popup(anchor))
 
     def open_target(self, target: str) -> None:
         self.show_window()
@@ -371,7 +382,7 @@ class HaDesktop:
             self.window.show_browser(target)
 
     def open_settings(self) -> None:
-        if not self.config.is_configured:
+        if not self.config.is_configured or self._dialog_open():
             return
         self.show_window()
         dialog = SettingsDialog(self.config, self.api, self.tokens, self.push,
@@ -381,8 +392,40 @@ class HaDesktop:
         dialog.notifications_changed.connect(self.restart_push)
         dialog.notifications_changed.connect(self.window.update_banner)
         dialog.quick_changed.connect(self.restart_quick)
-        dialog.exec()
+        self._run_dialog(dialog)
         dialog.deleteLater()
+
+    def design_quick(self) -> None:
+        """Potlood in de snelbediening: de ontwerper zonder omweg; OK bewaart meteen."""
+        cfg = self.config
+        if not cfg.is_configured or self._dialog_open():
+            return
+        server = cfg.server_url
+        editor = LayoutEditor(cfg, self.api, self.tokens, copy.deepcopy(cfg.quick_layout),
+                              columns=cfg.quick_columns, size=cfg.quick_size)
+        accepted = self._run_dialog(editor) and cfg.server_url == server
+        if accepted:
+            cfg.quick_layout = editor.layout()
+            cfg.quick_columns, cfg.quick_size = editor.columns.currentData(), editor.tile_size.currentData()
+            cfg.save()
+        if accepted or editor.token_saved:
+            self.restart_quick()
+        editor.deleteLater()
+
+    def _dialog_open(self) -> bool:
+        """Staat er al een venster open? Haal dat dan naar voren."""
+        if self._dialog is None:
+            return False
+        self._dialog.raise_()
+        self._dialog.activateWindow()
+        return True
+
+    def _run_dialog(self, dialog: QDialog) -> bool:
+        self._dialog = dialog
+        try:
+            return bool(dialog.exec())
+        finally:
+            self._dialog = None
 
     def change_server(self) -> None:
         self.push.stop()
@@ -442,7 +485,8 @@ class HaDesktop:
 
     def _on_app_state(self, state) -> None:
         if (state == Qt.ApplicationState.ApplicationActive and not self.quitting
-                and not self.window.isVisible() and not (self._panel and self._panel.isVisible())):
+                and self._dialog is None and not self.window.isVisible()
+                and not (self._panel and self._panel.isVisible())):
             self.show_window()
 
     def wake(self) -> None:

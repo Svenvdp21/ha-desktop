@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QToolButton  # noqa: E402
 
 from fake_ha import REGISTRY, STATES, TOKEN, WEBHOOK, FakeHA  # noqa: E402
 import ast  # noqa: E402
+import json  # noqa: E402
 from unittest import mock  # noqa: E402
 
 from ha_desktop import designer as designer_module, i18n, icons, kwin, panel as panel_module  # noqa: E402
@@ -32,7 +33,8 @@ from ha_desktop.push import PushClient  # noqa: E402
 from ha_desktop.settings import SettingsDialog  # noqa: E402
 from ha_desktop.quick import (  # noqa: E402
     AMBER, BLUE, CYAN, DEFAULT_ICONS, QuickClient, apply_event, brightness_pct, clean_layout,
-    entity_icon, is_on, layout_by_area, layout_entity_ids, state_text, tile_color,
+    clean_columns, clean_size, click_service, entity_icon, is_on, layout_by_area, layout_entity_ids, number_text, short_text, slider,
+    state_text, tile_color,
 )
 
 app = QApplication.instance() or QApplication([])
@@ -91,7 +93,7 @@ class TranslationTests(unittest.TestCase):
         """Alle letterlijke teksten in _("...") en N_("...") in de broncode."""
         found = {}
         for path in PACKAGE.glob("*.py"):
-            for node in ast.walk(ast.parse(path.read_text())):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                         and node.func.id in ("_", "N_") and node.args
                         and isinstance(node.args[0], ast.Constant)):
@@ -134,6 +136,41 @@ class ConfigTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    # Letterlijk zoals 0.5.1 en 0.5.2 hem schrijven.
+    OLD = """{"server_url": "http://ha.example:8123", "notifications": true, "webhook_id": "w1",
+        "registered_for": "http://ha.example:8123", "device_id": "d1", "device_name": "pc", "close_to_tray": false,
+        "notif_prompt_dismissed": true, "trusted_hosts": ["ha.example"], "zoom": 1.25, "quick_layout": [
+        {"name": "Woonkamer", "icon": "mdi:sofa", "entities": [
+          {"entity_id": "light.a", "name": "Lamp", "icon": "mdi:lamp"}, {"entity_id": "switch.b"}]},
+        {"name": "", "icon": "", "entities": [{"entity_id": "scene.c"}]}]}"""
+
+    def test_upgrade_keeps_everything(self):
+        old, path = json.loads(self.OLD), Path(self.tmp.name) / "config.json"
+        path.write_text(self.OLD)
+        config = Config.load()
+        for _round in range(2):
+            self.assertEqual({k: getattr(config, k) for k in old}, old)
+            self.assertEqual((config.quick_columns, config.quick_size), (2, "normal"))
+            self.assertEqual(clean_layout(config.quick_layout), old["quick_layout"])
+            config.save()
+            config = Config.load()
+        # Terug naar 0.5.2: die negeert de nieuwe velden, de rest is gelijk.
+        config.quick_columns, config.quick_size = 4, "large"
+        config.save()
+        new = json.loads(path.read_text())
+        self.assertEqual({k: v for k, v in new.items() if k in old}, old)
+        self.assertEqual(set(new) - set(old), {"quick_columns", "quick_size"})
+
+    def test_invalid_appearance(self):
+        old = json.loads(self.OLD)
+        for bad in (None, "x", [], {}, True, -1, 0, 10**9, 2.5, float("inf"), float("nan")):
+            (Path(self.tmp.name) / "config.json").write_text(
+                json.dumps({**old, "quick_columns": bad, "quick_size": bad}))
+            config = Config.load()
+            self.assertEqual((clean_columns(config.quick_columns), clean_size(config.quick_size)), (2, "normal"))
+            self.assertEqual({k: getattr(config, k) for k in old}, old)
+        self.assertEqual((clean_columns(4), clean_size("compact")), (4, "compact"))
+
     def test_normalize(self):
         self.assertEqual(normalize_url("homeassistant.local:8123"),
                          ["https://homeassistant.local:8123", "http://homeassistant.local:8123"])
@@ -151,7 +188,8 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(loaded.server_url, "http://x:8123")
         self.assertTrue(loaded.trusts("x"))
         self.assertEqual(loaded.device_id, c.device_id)
-        self.assertEqual(os.stat(Path(self.tmp.name) / "config.json").st_mode & 0o777, 0o600)
+        if sys.platform != "win32":  # daar schermt de profielmap het bestand af
+            self.assertEqual(os.stat(Path(self.tmp.name) / "config.json").st_mode & 0o777, 0o600)
         (Path(self.tmp.name) / "config.json").write_text("{kapot")
         self.assertEqual(Config.load().server_url, "")
         self.assertTrue((Path(self.tmp.name) / "config.json.bak").exists())
@@ -302,7 +340,7 @@ class QuickHelperTests(unittest.TestCase):
         self.assertEqual(entity_icon("switch.a", {"state": "off", "attributes": {"device_class": "outlet"}}),
                          "mdi:power-plug-off")
         # Elk standaardicoon moet in het meegeleverde lettertype staan.
-        for name in [*(i for pair in DEFAULT_ICONS.values() for i in pair), "mdi:cog", "mdi:close"]:
+        for name in [*(i for pair in DEFAULT_ICONS.values() for i in pair), "mdi:cog", "mdi:close", "mdi:pencil"]:
             self.assertTrue(icons.exists(name), name)
         self.assertFalse(icons.exists("mdi:bestaat-niet"))
         self.assertEqual(icons.normalize(" MDI:Floor-Lamp "), "mdi:floor-lamp")
@@ -320,8 +358,57 @@ class QuickHelperTests(unittest.TestCase):
         self.assertEqual(state_text("switch.a", {"state": "unavailable"}), "Unavailable")
         self.assertEqual(state_text("scene.a", {"state": "unknown"}), "Scene")
 
+    def test_more_types(self):
+        def st(value, **attrs):
+            return {"state": value, "attributes": attrs}
+
+        # Rolluik
+        cover = st("open", supported_features=15, current_position=40)
+        self.assertEqual((state_text("cover.a", cover), short_text("cover.a", cover)), ("Open · 40%", "40%"))
+        self.assertEqual(slider("cover.a", cover).value, 40)
+        self.assertIsNone(slider("cover.a", st("open", supported_features=3)))
+        self.assertEqual(click_service("cover.a", cover), "close_cover")
+        self.assertEqual(click_service("cover.a", st("closed", supported_features=3)), "open_cover")
+        self.assertIsNone(click_service("cover.a", st("closed", supported_features=16)))  # alleen kantelen
+        self.assertEqual(click_service("cover.a", st("opening", supported_features=15)), "stop_cover")
+        self.assertEqual(click_service("cover.a", st("opening", supported_features=3)), "close_cover")
+        # Thermostaat
+        climate = st("heat", supported_features=385, temperature=20.5, min_temp=7, max_temp=35, target_temp_step=0.5)
+        self.assertEqual(state_text("climate.a", climate), "20.5° · Heat")
+        self.assertEqual(state_text("climate.a", st("heat_cool", target_temp_low=20, target_temp_high=24,
+                                                    current_temperature=21.5)), "20–24° · now 21.5° · Heat/cool")
+        self.assertEqual(click_service("climate.a", st("off", hvac_modes=["off", "heat"])), "set_hvac_mode")
+        level = slider("climate.a", climate)
+        self.assertEqual((level.at(0), level.at(1), level.at(0.5), level.snap(20.7)), (7, 35, 21, 20.5))
+        self.assertEqual(click_service("climate.a", climate), "turn_off")
+        self.assertIsNone(click_service("climate.a", st("heat", supported_features=1)))
+        self.assertIsNone(slider("climate.a", st("heat", supported_features=1, temperature=None)))
+        # Mediaspeler
+        media = st("playing", supported_features=5, volume_level=0.3, media_title="Liedje")
+        self.assertEqual(state_text("media_player.a", media), "Playing · Liedje")
+        self.assertEqual((slider("media_player.a", media).value, click_service("media_player.a", media)),
+                         (30, "media_pause"))
+        self.assertEqual(click_service("media_player.a", st("off", supported_features=128)), "turn_on")
+        self.assertIsNone(click_service("media_player.a", st("off", supported_features=0)))
+        # Sensoren
+        self.assertEqual(state_text("sensor.a", st("21.456", unit_of_measurement="°C")), "21.46 °C")
+        self.assertEqual(state_text("sensor.a", st("45", unit_of_measurement="%")), "45%")
+        self.assertEqual(state_text("sensor.a", st("unknown")), "Unknown")
+        self.assertEqual(state_text("sensor.a", st("1.234")), "1.234")  # versienummer
+        self.assertEqual(state_text("binary_sensor.a", st("on", device_class="lock")), "Unlocked")
+        self.assertEqual(state_text("binary_sensor.a", st("on", device_class="door")), "Open")
+        self.assertEqual(state_text("binary_sensor.a", st("off", device_class="motion")), "Clear")
+        self.assertIsNone(click_service("sensor.a", st("on")))
+        self.assertEqual(tile_color("sensor.a", st("on")), "")
+        self.assertEqual([number_text(v) for v in ("1.10.2", "-3.000", 20.5, "nan")], ["1.10.2", "-3", "20.5", "nan"])
+        for entity_id in ("cover.a", "climate.a", "media_player.a", "sensor.a", "binary_sensor.a"):
+            for value in ("unavailable", "unknown"):
+                self.assertEqual(tile_color(entity_id, st(value)), "")
+                state_text(entity_id, st(value))
+                short_text(entity_id, st(value))
+
     def test_layout_helpers(self):
-        raw = [{"name": "A", "entities": [{"entity_id": "light.a", "name": ""}, {"entity_id": "sensor.x"}, "rommel",
+        raw = [{"name": "A", "entities": [{"entity_id": "light.a", "name": ""}, {"entity_id": "camera.x"}, "rommel",
                                           {"entity_id": "light.a"}]}, "rommel"]
         layout = clean_layout(raw)
         self.assertEqual(layout, [{"name": "A", "icon": "", "entities": [{"entity_id": "light.a"}] * 2}])
@@ -485,14 +572,17 @@ class QuickTests(unittest.TestCase):
         changed = []
         dialog.quick_changed.connect(lambda: changed.append(True))
         dialog._quick = []
+        dialog._columns, dialog._size = 3, "compact"
         dialog.close_to_tray.setChecked(False)
         dialog.notify_enabled.setChecked(True)
         with mock.patch.object(settings_module, "set_autostart"):
             dialog._save()  # zonder token mislukt dat; annuleren laat alles dan zoals het was
             self.assertEqual((config.quick_layout, config.close_to_tray, changed), (self.LAYOUT, True, []))
+            self.assertEqual((config.quick_columns, config.quick_size), (2, "normal"))
             dialog.notify_enabled.setChecked(False)
             dialog._save()
         self.assertEqual((config.quick_layout, config.close_to_tray, changed), ([], False, [True]))
+        self.assertEqual((config.quick_columns, config.quick_size), (3, "compact"))
         self.assertEqual(Config.load().quick_layout, [])
 
     def test_new_server_forgets_layout(self):
@@ -506,15 +596,15 @@ class QuickTests(unittest.TestCase):
         panel = QuickPanel(self.client, mode="window")
         _keep.append(panel)
         panel.popup(QRect(10, 10, 1, 1))
-        self.assertIn("Settings", panel.message.text())
+        self.assertIn("pencil", panel.message.text())
         self._connect()
         self.assertEqual([t.entity_id for t in panel.tiles], ["light.woonkamer", "switch.tv", "scene.film"])
         self.assertEqual(len(panel._sections), 2)
         self.assertTrue(panel.message.isHidden())
         light, tv, scene = panel.tiles
         self.assertEqual((light.name, tv.name, scene.name), ("Woonkamer", "Tv", "Film kijken"))
-        self.assertTrue(light._dimmable())
-        self.assertFalse(tv._dimmable())
+        self.assertIsNotNone(light._slider())
+        self.assertIsNone(tv._slider())
 
         # Andere sectienaam: de kop volgt, ook als de tegels dezelfde blijven.
         self.client.configure(self.ha.url, TOKEN, [{**self.LAYOUT[0], "name": "Huiskamer"}, self.LAYOUT[1]])
@@ -550,14 +640,14 @@ class QuickTests(unittest.TestCase):
 
         # De nieuwe helderheid blijft staan tot HA voor déze lamp iets meldt, of tot de wachttijd om is.
         light._preview(55)
-        light._dim_sent_at = light._light_state()
+        light._dim_sent_at = light._reported()
         self.client.changed.emit()
         self.assertEqual(light._dim, 55)
         self.client.states["light.woonkamer"]["attributes"]["brightness"] = 140
         self.client.changed.emit()
         self.assertIsNone(light._dim)
         light._preview(30)
-        light._dim_sent_at = light._light_state()
+        light._dim_sent_at = light._reported()
         light._dim_hold.start(10)
         wait_until(lambda: light._dim is None)
 
@@ -577,9 +667,9 @@ class QuickTests(unittest.TestCase):
     def test_panel_popup_size_and_place(self):
         panel = QuickPanel(self.client, mode="popup")
         _keep.append(panel)
-        self.assertEqual(panel.width(), panel_module.WIDTH + 2 * panel.frameWidth())
+        self.assertEqual(panel.width(), panel_module.panel_width(2, "normal") + 2 * panel.frameWidth())
         panel._fit(scrolling=True)
-        self.assertGreater(panel.width(), panel_module.WIDTH + 2 * panel.frameWidth())
+        self.assertGreater(panel.width(), panel_module.panel_width(2, "normal") + 2 * panel.frameWidth())
 
         # Taakbalk onderaan: het paneel blijft er tegenaan staan als het groeit (tegels geladen).
         area = (panel.screen() or app.primaryScreen()).availableGeometry()
@@ -620,6 +710,162 @@ class QuickTests(unittest.TestCase):
         self.assertEqual(placed, [panel.windowTitle()])
         panel.close()
 
+    def test_panel_appearance(self):
+        self._connect()
+        panel = QuickPanel(self.client, mode="window")
+        _keep.append(panel)
+        panel.popup(QRect(10, 10, 1, 1))
+        self.assertEqual(panel.tiles[0].height(), 56)
+        QTest.qWait(20)
+        self.assertEqual(panel.tiles[2].width(), panel.tiles[0].width())  # losse tegel in de tweede sectie
+        self.config.quick_columns, self.config.quick_size = 1, "compact"
+        self.client.configure(self.ha.url, TOKEN, self.LAYOUT)
+        self.assertEqual(panel.tiles[0].height(), 38)
+        self.assertGreater(panel.scroll.height(), 2 * 38)
+        self.assertEqual(panel.tiles[0].x(), panel.tiles[1].x())
+        self.assertEqual(panel.width(), panel_module.panel_width(1, "compact") + 2 * panel.frameWidth())
+        # Meer kolommen dan er op het scherm passen: minder tonen.
+        self.config.quick_columns, self.config.quick_size = 4, "large"
+        panel.refresh()
+        self.assertLessEqual(panel.width(), app.primaryScreen().availableGeometry().width())
+        for size in ("compact", "normal", "large"):
+            self.config.quick_size = size
+            panel.refresh()
+            self.assertFalse(panel.grab().isNull())
+        requested = []
+        panel.design_requested.connect(lambda: requested.append(True))
+        panel.design.click()
+        self.assertEqual((requested, panel.isVisible()), ([True], False))
+
+    def test_levels(self):
+        self.ha.states.update({
+            "cover.a": {"state": "open", "attributes": {"supported_features": 15, "current_position": 40}},
+            "climate.a": {"state": "heat", "attributes": {"supported_features": 385, "temperature": 20,
+                                                          "min_temp": 7, "max_temp": 35}},
+            "media_player.a": {"state": "playing", "attributes": {"supported_features": 5, "volume_level": 0.3}}})
+        ids = ["cover.a", "climate.a", "media_player.a", "sensor.temperatuur"]
+        self.client.configure(self.ha.url, TOKEN, [{"entities": [{"entity_id": e} for e in ids]}])
+        wait_until(lambda: len(self.client.states) == 4)
+        sent = []
+        with mock.patch.object(self.client, "_call", lambda *args: sent.append(args)):
+            blind = {"state": "unknown", "attributes": {"supported_features": 3}}
+            with mock.patch.dict(self.client.states, {"cover.b": blind}):
+                for _click in range(3):
+                    self.client.activate("cover.b")
+            self.assertEqual([c[1] for c in sent], ["open_cover", "close_cover", "open_cover"])
+            sent.clear()
+            self.client.set_level("cover.a", 60)
+            self.client.set_level("media_player.a", 50)
+            panel = QuickPanel(self.client, mode="window")
+            _keep.append(panel)
+            panel.popup(QRect(10, 10, 1, 1))
+            _cover, climate, _media, sensor = panel.tiles
+            QTest.keyClick(climate, Qt.Key.Key_Right)
+            self.assertEqual(climate._dim, 20.5)
+            climate._cancel_drag()
+            self.assertIsNone(climate._dim)
+            QTest.keyClick(climate, Qt.Key.Key_Right)
+            climate._send_dim()
+            QTest.mouseClick(sensor, Qt.MouseButton.LeftButton)
+            panel.close()
+        self.assertEqual(sent, [
+            ("cover", "set_cover_position", "cover.a", {"position": 60}),
+            ("media_player", "volume_set", "media_player.a", {"volume_level": 0.5}),
+            ("climate", "set_temperature", "climate.a", {"temperature": 20.5})])
+
+    def _app(self):
+        """App zonder venster of systeemvak, voor de ontwerper via het potlood."""
+        from ha_desktop.app import HaDesktop
+
+        fake = HaDesktop.__new__(HaDesktop)
+        self.config.quick_layout = [{"name": "Oud", "icon": "", "entities": [{"entity_id": "switch.tv"}]}]
+        self.config.save()
+        fake.config, fake.api, fake.tokens = self.config, self.api, FakeTokens(TOKEN)
+        fake.quick, fake._dialog = self.client, None
+        _keep.append(fake)
+        return fake
+
+    def test_pencil_saves_only_on_ok(self):
+        fake = self._app()
+        path = Path(self.tmp.name) / "config.json"
+        before = path.read_bytes()
+        Button = designer_module.QMessageBox.StandardButton
+
+        def clear(editor):
+            with mock.patch.object(designer_module.QMessageBox, "question", return_value=Button.Yes):
+                editor._clear()
+            editor.columns.setCurrentIndex(2)
+            editor.tile_size.setCurrentIndex(0)
+
+        def cancel(editor):
+            clear(editor)
+            self.assertIs(fake._dialog, editor)
+            # Tweede venster: kan niet, ook Instellingen niet.
+            with mock.patch("ha_desktop.app.SettingsDialog", side_effect=AssertionError):
+                fake.open_settings()
+            with mock.patch("ha_desktop.app.LayoutEditor", side_effect=AssertionError):
+                fake.design_quick()
+            return 0
+
+        with mock.patch.object(LayoutEditor, "exec", cancel):
+            fake.design_quick()
+        self.assertIsNone(fake._dialog)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.config.quick_layout[0]["name"], "Oud")
+
+        def other_server(editor):
+            clear(editor)
+            self.config.server_url = "http://nieuw.example"
+            return 1
+
+        url = self.config.server_url
+        with mock.patch.object(LayoutEditor, "exec", other_server):
+            fake.design_quick()
+        self.assertEqual(path.read_bytes(), before)
+        self.config.server_url = url
+
+        with mock.patch.object(LayoutEditor, "exec", lambda editor: clear(editor) or 1):
+            fake.design_quick()
+        saved = Config.load()
+        self.assertEqual((saved.quick_layout, saved.quick_columns, saved.quick_size), ([], 3, "compact"))
+
+    def test_settings_fit_low_screen(self):
+        push = PushClient(self.config)
+        for low in (True, False):
+            dialog = SettingsDialog(self.config, self.api, FakeTokens(TOKEN), push, True)
+            _keep.extend([push, dialog])
+            screen = mock.Mock()
+            screen.availableGeometry.return_value = QRect(0, 0, 1024, 500 if low else 2000)
+            with mock.patch.object(dialog, "screen", return_value=screen):
+                dialog.show()
+            QTest.qWait(20)
+            self.assertLessEqual(dialog.height(), 500 if low else 2000)
+            self.assertEqual(dialog._scroll.verticalScrollBar().maximum() > 0, low)
+            self.assertLessEqual(dialog._buttons.geometry().bottom(), dialog.height())
+            dialog.grab().save(os.environ.get("SHOT_DIR", self.tmp.name) + f"/settings-{low}.png")
+            dialog.reject()
+
+    def test_settings_editor_then_cancel(self):
+        self._app()
+        before = (Path(self.tmp.name) / "config.json").read_bytes()
+        push = PushClient(self.config)
+        dialog = SettingsDialog(self.config, self.api, FakeTokens(TOKEN), push, True)
+        _keep.extend([push, dialog])
+
+        def choose(editor):
+            editor.columns.setCurrentIndex(3)
+            return 1
+
+        with mock.patch.object(LayoutEditor, "exec", choose):
+            dialog._design_quick()
+        # Tweede keer openen: begint met de eerder gekozen kolommen.
+        with mock.patch.object(LayoutEditor, "exec", lambda e: self.assertEqual(e.columns.currentData(), 4) or 1):
+            dialog._design_quick()
+        self.assertEqual(dialog._columns, 4)
+        dialog.reject()
+        self.assertEqual(self.config.quick_columns, 2)
+        self.assertEqual((Path(self.tmp.name) / "config.json").read_bytes(), before)
+
     def test_editor(self):
         tokens = FakeTokens()
         layout = [{"name": "Woonkamer", "icon": "mdi:sofa", "entities": [{"entity_id": "switch.tv"}]}]
@@ -640,7 +886,12 @@ class QuickTests(unittest.TestCase):
         self.assertEqual(section.child(0).text(0), "Stopcontact tv")
         items = {editor.list.item(i).data(Qt.ItemDataRole.UserRole): editor.list.item(i)
                  for i in range(editor.list.count())}
-        self.assertNotIn("sensor.temperatuur", items)
+        self.assertIn("sensor.temperatuur", items)
+        # Filter op soort.
+        editor.kind.setCurrentIndex(editor.kind.findData("sensor"))
+        self.assertEqual([e for e, item in items.items() if not item.isHidden()], ["sensor.temperatuur"])
+        editor.kind.setCurrentIndex(0)
+        self.assertFalse(items["switch.tv"].isHidden())
         self.assertEqual(items["switch.tv"].checkState(), Qt.CheckState.Checked)
 
         # Aanvinken voegt toe aan de gekozen sectie, uitvinken haalt weg.
@@ -675,12 +926,22 @@ class QuickTests(unittest.TestCase):
         self.assertEqual(items["light.gang"].checkState(), Qt.CheckState.Checked)
         self.assertEqual(items["switch.led"].checkState(), Qt.CheckState.Unchecked)
 
+        # Alles uitvinken: eerst alleen de gefilterde soort, dan alles; de secties blijven.
+        editor.kind.setCurrentIndex(editor.kind.findData("light"))
+        editor.untick.click()
+        left = [e["entity_id"] for s in editor.layout() for e in s["entities"]]
+        self.assertEqual(left, ["switch.tv", "scene.film"])
+        editor.kind.setCurrentIndex(0)
+        editor.untick.click()
+        self.assertEqual([(s["name"], s["entities"]) for s in editor.layout()],
+                         [("Woonkamer", []), ("Keuken", []), ("Other", [])])
+
 
 class MemoryTests(unittest.TestCase):
     """Verborgen in het systeemvak hoort de app zo weinig mogelijk geheugen te gebruiken."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # Windows: WebEngine houdt bestanden vast
         os.environ["HA_DESKTOP_CONFIG_DIR"] = self.tmp.name
         os.environ["HA_DESKTOP_DATA_DIR"] = self.tmp.name
 

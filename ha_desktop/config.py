@@ -68,6 +68,9 @@ class Config:
     zoom: float = 1.0
     # Indeling van de snelbediening: secties met tegels (zie quick.py).
     quick_layout: list[dict] = field(default_factory=list)
+    # Uiterlijk van het paneel; ongeldige waarden vangt quick.clean_columns/clean_size op.
+    quick_columns: int = 2
+    quick_size: str = "normal"
 
     @classmethod
     def load(cls) -> "Config":

@@ -1,14 +1,14 @@
 ## ✨ New / Nieuw
 
-**Lighter:** when the app is hidden in the system tray, the Home Assistant page is paused
-right away and unloaded from memory after 5 minutes: about 60% less RAM (≈ 530 MB in our
-test). It reloads by itself when you open the window. Notifications no longer leave
-processes running in the background.
+**Customizable quick controls:** the pencil opens the designer right away. Choose 1 to 4
+columns and compact, normal or large tiles, filter devices by type or untick everything
+and start over. New tiles: covers, thermostats, media players and sensors. On low screens the
+Save button in Settings now stays visible.
 
-**Lichter:** staat de app verborgen in het systeemvak, dan wordt de Home Assistant-pagina
-meteen gepauzeerd en na 5 minuten uit het geheugen gehaald: zo'n 60% minder RAM (≈ 530 MB
-in onze test). Bij openen laadt hij vanzelf weer. Meldingen laten geen processen meer op de
-achtergrond draaien.
+**Snelbediening aanpassen:** het potlood opent meteen de ontwerper. Kies 1 tot 4 kolommen en
+compacte, normale of grote tegels, filter op soort of vink alles uit en begin opnieuw.
+Nieuwe tegels: rolluiken, thermostaten, mediaspelers en sensoren. Op lage schermen blijft
+Opslaan in Instellingen nu in beeld.
 
 ## 📦 Downloads
 

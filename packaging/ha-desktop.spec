@@ -2,7 +2,7 @@
 
 Name:           ha-desktop
 # Houd gelijk aan __version__ in ha_desktop/__init__.py (de tests controleren dat).
-Version:        0.5.2
+Version:        0.5.3
 Release:        1%{?dist}
 Summary:        Unofficial Home Assistant desktop app with notifications
 # Code: MIT. Het meegeleverde logo is een merk van de Open Home Foundation
@@ -63,6 +63,11 @@ desktop-file-validate "%{buildroot}%{_datadir}/applications/%{app_id}.desktop"
 %{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg
 
 %changelog
+* Mon Dec 28 2026 Sven <nordicnode26@gmail.com> - 0.5.3-1
+- Snelbediening aanpassen via het potlood; kolommen, tegelgrootte en alles uitvinken
+- Tegels voor rolluiken, thermostaten, mediaspelers en sensoren
+- Opslaan in Instellingen blijft in beeld op lage schermen
+
 * Sat Dec 12 2026 Sven <nordicnode26@gmail.com> - 0.5.2-1
 - Veel minder geheugen als de app verborgen in het systeemvak staat
 - Meldingen houden geen achtergrondprocessen meer open

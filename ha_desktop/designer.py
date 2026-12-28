@@ -1,7 +1,8 @@
 """Editor voor de indeling van de snelbediening: secties met tegels, zoals een HA-dashboard.
 
 Links alle apparaten (aanvinken = tegel toevoegen), rechts de indeling: slepen om
-te ordenen, dubbelklikken om een naam of icoon (mdi:…) te wijzigen.
+te ordenen, dubbelklikken om een naam of icoon (mdi:…) te wijzigen. Daaronder het
+uiterlijk van het paneel: kolommen en tegelgrootte.
 """
 
 from __future__ import annotations
@@ -11,10 +12,12 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QFont, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QGroupBox,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -29,15 +32,43 @@ from PySide6.QtWidgets import (
 from ha_desktop import APP_NAME, icons
 from ha_desktop.config import Config
 from ha_desktop.haapi import Result
-from ha_desktop.i18n import _
+from ha_desktop.i18n import N_, _
 from ha_desktop.onboarding import _wrap
-from ha_desktop.quick import DOMAINS, clean_layout, domain, entity_icon, entity_name, layout_by_area, sort_key
+from ha_desktop.quick import (
+    DEFAULT_COLUMNS,
+    DEFAULT_SIZE,
+    DOMAINS,
+    MAX_COLUMNS,
+    clean_columns,
+    clean_layout,
+    clean_size,
+    domain,
+    entity_icon,
+    entity_name,
+    layout_by_area,
+    sort_key,
+)
 
 # Gegevens per boomitem (kolom 0): soort, entity_id en eigen naam ("" = naam uit HA).
 KIND = Qt.ItemDataRole.UserRole
 ENTITY = Qt.ItemDataRole.UserRole + 1
 NAME = Qt.ItemDataRole.UserRole + 2
 SECTION, TILE = "section", "tile"
+
+DOMAIN_NAMES = {
+    "light": N_("Lights"),
+    "switch": N_("Switches"),
+    "fan": N_("Fans"),
+    "input_boolean": N_("Helpers (on/off)"),
+    "scene": N_("Scenes"),
+    "script": N_("Scripts"),
+    "cover": N_("Covers"),
+    "climate": N_("Thermostats"),
+    "media_player": N_("Media players"),
+    "binary_sensor": N_("Sensors (on/off)"),
+    "sensor": N_("Sensors"),
+}
+SIZE_NAMES = {"compact": N_("Compact"), "normal": N_("Normal"), "large": N_("Large")}
 
 REGISTRY_REQUESTS = [
     {"type": "config/area_registry/list"},
@@ -121,11 +152,12 @@ def new_tile(entry: dict) -> QTreeWidgetItem:
 
 
 class LayoutEditor(QDialog):
-    def __init__(self, config: Config, api, tokens, layout: list[dict], parent=None) -> None:
+    def __init__(self, config: Config, api, tokens, layout: list[dict], parent=None,
+                 columns: int = DEFAULT_COLUMNS, size: str = DEFAULT_SIZE) -> None:
         super().__init__(parent)
         # Niet dezelfde titel als het paneel: daaraan herkent het KWin-script dat.
         self.setWindowTitle(_("Design quick controls — {app}").format(app=APP_NAME))
-        self.resize(900, 580)
+        self.resize(1000, 620)
         self.config, self.api, self.tokens = config, api, tokens
         self.states: dict[str, dict] = {}
         self._token = ""
@@ -147,11 +179,23 @@ class LayoutEditor(QDialog):
         row.addWidget(load)
         self.search = QLineEdit(placeholderText=_("Search…"))
         self.search.textChanged.connect(self._filter)
+        self.kind = QComboBox()
+        self.kind.currentIndexChanged.connect(self._filter)
+        self.search_row = QWidget()
+        row = QHBoxLayout(self.search_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.search, 1)
+        row.addWidget(self.kind)
         self.list = QListWidget()
         self.list.itemChanged.connect(self._checked)
-        for w in (self.status, self.token_row, self.search):
+        for w in (self.status, self.token_row, self.search_row):
             left.addWidget(w)
         left.addWidget(self.list, 1)
+        self.untick = QPushButton(_("Untick all"))
+        self.untick.setToolTip(_("Unticks the devices shown in this list; your sections stay."))
+        self.untick.clicked.connect(self._untick_all)
+        self.untick.setEnabled(False)
+        left.addWidget(self.untick, 0, Qt.AlignmentFlag.AlignLeft)
 
         # Rechts: indeling
         design = QGroupBox(_("Layout"))
@@ -174,16 +218,37 @@ class LayoutEditor(QDialog):
         remove.clicked.connect(self._remove)
         QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self.tree, activated=self._remove,
                   context=Qt.ShortcutContext.WidgetShortcut)
+        clear = QPushButton(_("Clear all"))
+        clear.setToolTip(_("Start again with an empty layout."))
+        clear.clicked.connect(self._clear)
         self.by_area = QPushButton(_("Arrange by area"))
         self.by_area.setToolTip(_("One section per area in Home Assistant, with all lights, switches "
                                   "and scenes in it."))
         self.by_area.clicked.connect(self._arrange_by_area)
         self.by_area.setEnabled(False)
-        for button in (add, up, down, remove):
+        for button in (add, up, down, remove, clear):
             tools.addWidget(button)
         tools.addStretch(1)
         tools.addWidget(self.by_area)
         right.addLayout(tools)
+
+        self.columns = QComboBox()
+        for n in range(1, MAX_COLUMNS + 1):
+            self.columns.addItem(str(n), n)
+        self.columns.setCurrentIndex(self.columns.findData(clean_columns(columns)))
+        self.tile_size = QComboBox()
+        for key, name in SIZE_NAMES.items():
+            self.tile_size.addItem(_(name), key)
+        self.tile_size.setCurrentIndex(self.tile_size.findData(clean_size(size)))
+        look = QHBoxLayout()
+        for text, box in ((_("Columns:"), self.columns), (_("Tile size:"), self.tile_size)):
+            label = QLabel(text)
+            label.setBuddy(box)
+            look.addWidget(label)
+            look.addWidget(box)
+            look.addSpacing(12)
+        look.addStretch(1)
+        right.addLayout(look)
 
         panes = QHBoxLayout()
         panes.addWidget(devices, 2)
@@ -198,7 +263,7 @@ class LayoutEditor(QDialog):
         col.addWidget(buttons)
 
         self._fill_tree(clean_layout(layout))
-        self.search.hide()
+        self.search_row.hide()
         if tokens.get(config.server_url):
             self.token_row.hide()
             self.load()
@@ -265,12 +330,14 @@ class LayoutEditor(QDialog):
         self._sync_checks()
         self._decorate_all()
         self.by_area.setEnabled(True)
-        self.search.show()
-        self._filter(self.search.text())
+        self._fill_kinds()
+        self.untick.setEnabled(bool(states))
+        self.search_row.show()
+        self._filter()
         if states:
             self._message(_("Tick a device to add it to the selected section."))
         else:
-            self._message(_("No lights, switches or scenes found in Home Assistant."))
+            self._message(_("No suitable devices found in Home Assistant."))
 
     # -- boom -----------------------------------------------------------------
 
@@ -377,6 +444,16 @@ class LayoutEditor(QDialog):
         (item.parent() or self.tree.invisibleRootItem()).removeChild(item)
         self._sync_checks()
 
+    def _clear(self) -> None:
+        """Alleen in dit venster; pas met OK is de oude indeling echt weg."""
+        if not self.tree.topLevelItemCount():
+            return
+        Button = QMessageBox.StandardButton
+        if QMessageBox.question(self, _("Clear all"), _("Remove all sections and tiles from the layout?"),
+                                Button.Yes | Button.No, Button.No) == Button.Yes:
+            self._fill_tree([])
+            self._sync_checks()
+
     # -- apparatenlijst -------------------------------------------------------
 
     def _tree_entities(self) -> set[str]:
@@ -410,11 +487,32 @@ class LayoutEditor(QDialog):
                     if section.child(j).data(0, ENTITY) == entity_id:
                         section.removeChild(section.child(j))
 
-    def _filter(self, text: str) -> None:
-        text = text.strip().lower()
+    def _untick_all(self) -> None:
+        """Alleen wat je ziet: met een filter of zoekterm blijft de rest aangevinkt."""
         for i in range(self.list.count()):
             item = self.list.item(i)
-            item.setHidden(text not in f"{item.text()} {item.toolTip()}".lower())
+            if not item.isHidden():
+                item.setCheckState(Qt.CheckState.Unchecked)  # _checked haalt de tegel weg
+
+    def _fill_kinds(self) -> None:
+        """Alleen soorten die er zijn; de gekozen soort blijft staan na opnieuw laden."""
+        current = self.kind.currentData()
+        present = {domain(entity_id) for entity_id in self.states}
+        self.kind.blockSignals(True)
+        self.kind.clear()
+        self.kind.addItem(_("All types"), "")
+        for dom in DOMAINS:
+            if dom in present:
+                self.kind.addItem(_(DOMAIN_NAMES[dom]), dom)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(current)))
+        self.kind.blockSignals(False)
+
+    def _filter(self, *args) -> None:
+        text, kind = self.search.text().strip().lower(), self.kind.currentData()
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            other = bool(kind) and domain(item.data(Qt.ItemDataRole.UserRole)) != kind
+            item.setHidden(other or text not in f"{item.text()} {item.toolTip()}".lower())
 
     # -- per ruimte -----------------------------------------------------------
 

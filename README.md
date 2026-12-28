@@ -193,15 +193,20 @@ data:
 
 Bedien je lampen zonder het hoofdvenster te openen, met tegels zoals in Home Assistant:
 
-1. Open de instellingen (`Ctrl+,`) en klik bij **Snelbediening** op **Ontwerpen…**
-2. Links staan al je lampen, schakelaars en scènes; vink aan wat je wilt. Rechts maak je
+1. Klik op het potlood in de snelbediening, of open de instellingen (`Ctrl+,`) en klik bij
+   **Snelbediening** op **Ontwerpen…**
+2. Links staan je lampen, schakelaars, scènes, rolluiken, thermostaten, mediaspelers en
+   sensoren, met een filter per soort; vink aan wat je wilt. Rechts maak je
    secties (bijvoorbeeld *Woonkamer*, *Keuken*) en sleep je tegels op hun plek. Dubbelklik
    op een naam of icoon om die te wijzigen; iconen zijn
    [Material Design Icons](https://pictogrammers.com/library/mdi/) zoals `mdi:sofa`, net als
-   in Home Assistant. **Indelen per ruimte** maakt in één keer een sectie per ruimte.
+   in Home Assistant. **Indelen per ruimte** maakt in één keer een sectie per ruimte
+   (zonder sensoren); **Alles uitvinken** haalt alle
+   tegels weg maar laat je secties staan, **Alles wissen** begint helemaal opnieuw. Onderin kies je 1 tot 4 kolommen en
+   compacte, normale of grote tegels.
 3. Klik met rechts op het icoon in het systeemvak: het paneel met tegels verschijnt meteen,
    met onderin **Openen**, **Instellingen** en **Afsluiten**. Klik op een tegel om te schakelen,
-   sleep opzij over een lamp om te dimmen.
+   sleep opzij om te dimmen of om positie, volume of temperatuur bij te stellen.
 
 De snelbediening gebruikt hetzelfde token als de meldingen; heb je dat nog niet, plak het dan
 in het ontwerpvenster.

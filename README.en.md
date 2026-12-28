@@ -193,15 +193,20 @@ data:
 
 Control your lights without opening the main window, with tiles like in Home Assistant:
 
-1. Open the settings (`Ctrl+,`) and click **Design…** under **Quick controls**.
-2. On the left are all your lights, switches and scenes; tick what you want. On the right you
+1. Click the pencil in the quick controls, or open the settings (`Ctrl+,`) and click
+   **Design…** under **Quick controls**.
+2. On the left are your lights, switches, scenes, covers, thermostats, media players and
+   sensors, with a filter per type; tick what you want. On the right you
    create sections (for example *Living room*, *Kitchen*) and drag tiles into place.
    Double-click a name or icon to change it; icons are
    [Material Design Icons](https://pictogrammers.com/library/mdi/) like `mdi:sofa`, just as in
-   Home Assistant. **Arrange by area** creates one section per area in one go.
+   Home Assistant. **Arrange by area** creates one section per area in one go
+   (without sensors); **Untick all** removes all tiles but
+   keeps your sections, **Clear all** starts over completely. At the bottom you choose 1 to 4 columns and
+   compact, normal or large tiles.
 3. Right-click the icon in the system tray: the panel with tiles appears right away, with
    **Open**, **Settings** and **Quit** at the bottom. Click a tile to toggle it, drag sideways
-   across a light to dim it.
+   to dim, or to adjust position, volume or temperature.
 
 Quick controls use the same token as notifications; if you don't have one yet, paste it in
 the design window.

@@ -8,17 +8,20 @@ import shutil
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
+    QWidget,
 )
 
 from ha_desktop import APP_ID, APP_NAME
@@ -110,6 +113,10 @@ def set_autostart(enabled: bool) -> None:
     )
 
 
+# Ruimte voor de titelbalk en vensterrand, die niet bij de hoogte van het venster horen.
+TITLE_BAR = 48
+
+
 class SettingsDialog(QDialog):
     change_server = Signal()
     open_path = Signal(str)
@@ -122,7 +129,17 @@ class SettingsDialog(QDialog):
         self.setWindowTitle(_("Settings — {app}").format(app=APP_NAME))
         self.setMinimumWidth(520)
         self.config, self.api, self.tokens, self.push = config, api, tokens, push
-        layout = QVBoxLayout(self)
+        # De groepen scrollen als het scherm te laag is; Opslaan en Annuleren blijven altijd in beeld.
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self._groups = QWidget()
+        self._scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setWidget(self._groups)
+        self._groups.setAutoFillBackground(False)
+        self._scroll.viewport().setAutoFillBackground(False)
+        outer.addWidget(self._scroll, 1)
+        layout = QVBoxLayout(self._groups)
 
         # Server
         server = QGroupBox(_("Server"))
@@ -166,6 +183,7 @@ class SettingsDialog(QDialog):
         row.addWidget(design)
         layout.addWidget(quick)
         self._quick = copy.deepcopy(config.quick_layout)
+        self._columns, self._size = config.quick_columns, config.quick_size
         self._show_quick()
 
         # Venster
@@ -187,17 +205,28 @@ class SettingsDialog(QDialog):
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(_("Cancel"))
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self._buttons = QWidget()
+        row = QHBoxLayout(self._buttons)
+        margins = layout.contentsMargins()
+        row.setContentsMargins(margins.left(), 0, margins.right(), margins.bottom())
+        row.addWidget(buttons)
+        outer.addWidget(self._buttons)
 
         push.status_changed.connect(self._show_status)
         self._show_status(push.state, push.detail)
 
     def showEvent(self, event) -> None:
-        # Hoogte afstemmen op de omgebroken teksten bij deze breedte.
+        # Hoogte afstemmen op de omgebroken teksten bij deze breedte, maar niet hoger dan het scherm.
         super().showEvent(event)
-        height = self.layout().totalHeightForWidth(self.width())
-        if height > self.height():
+        screen = self.screen().availableGeometry()
+        wanted = (self._groups.layout().totalHeightForWidth(self.width())
+                  + self._buttons.sizeHint().height() + self.layout().spacing())
+        height = min(wanted, screen.height() - TITLE_BAR)
+        if height != self.height():
             self.resize(self.width(), height)
+            bottom = screen.bottom() - height
+            if self.y() + TITLE_BAR > bottom:
+                self.move(self.x(), max(screen.top(), bottom - TITLE_BAR))
 
     def _show_status(self, state: str = "", detail: str = "") -> None:
         if not self.notify_enabled.isChecked():
@@ -220,9 +249,11 @@ class SettingsDialog(QDialog):
                                    "right from the system tray.") + f"<br><b>{count}</b>")
 
     def _design_quick(self) -> None:
-        editor = LayoutEditor(self.config, self.api, self.tokens, self._quick, self)
+        editor = LayoutEditor(self.config, self.api, self.tokens, self._quick, self,
+                              columns=self._columns, size=self._size)
         if editor.exec():
             self._quick = editor.layout()
+            self._columns, self._size = editor.columns.currentData(), editor.tile_size.currentData()
             self._show_quick()
         if editor.token_saved:
             self.quick_changed.emit()  # al bewaard, ook als je hierna annuleert
@@ -246,6 +277,7 @@ class SettingsDialog(QDialog):
         """Pas pas toe als opslaan lukt; na een mislukte registratie kun je nog annuleren."""
         self.config.close_to_tray = self.close_to_tray.isChecked()
         self.config.quick_layout = self._quick
+        self.config.quick_columns, self.config.quick_size = self._columns, self._size
 
     def _save(self) -> None:
         set_autostart(self.autostart.isChecked())
