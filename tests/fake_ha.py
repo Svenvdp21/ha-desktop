@@ -193,7 +193,7 @@ class FakeHA(QObject):
     def push(self, title: str, message: str, data: dict | None = None, confirm_id: str = "") -> None:
         event = {"title": title, "message": message, "data": data or {}}
         if confirm_id:
-            event["confirm_id"] = confirm_id
+            event["hass_confirm_id"] = confirm_id  # terug heet het veld wel confirm_id
         for ws in self.clients:
             ws.sendTextMessage(json.dumps({"id": self.sub_id, "type": "event", "event": event}))
 

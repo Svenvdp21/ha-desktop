@@ -251,9 +251,29 @@ server…* en vul het opnieuw in.
 </details>
 
 <details>
+<summary><b>De pagina flitst of toont beeldfouten</b></summary>
+
+Zet in de instellingen **Hardwareversnelling** uit, kies **Afsluiten** in het systeemvak en open
+de app opnieuw. Dit kost wel meer processorkracht.
+</details>
+
+<details>
 <summary><b>Ik moet steeds opnieuw inloggen</b></summary>
 
 Vink op de loginpagina **Ingelogd blijven** aan.
+</details>
+
+<details>
+<summary><b>Hoe krijg ik updates?</b></summary>
+
+- **Windows:** de app kijkt één keer per dag op GitHub en haalt een nieuwe versie alvast op (ongeveer
+  125 MB). Klik op de melding om te installeren; de app start daarna vanzelf opnieuw.
+- **macOS, AppImage en .deb:** je krijgt dezelfde melding, maar een klik opent de downloadpagina.
+  Installeren doe je zelf.
+- **Fedora:** via `dnf upgrade`, als je de repo hebt toegevoegd. De app controleert dan zelf niet.
+
+De app stuurt niets over jou of je Home Assistant mee; GitHub ziet wel je IP-adres. Uitzetten kan
+bij *Instellingen → Dagelijks controleren op updates*.
 </details>
 
 <details>

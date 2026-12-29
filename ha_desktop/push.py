@@ -56,7 +56,7 @@ class PushClient(HaSocket):
                              "on again to register this device.").format(error=err))
         elif kind == "event" and msg.get("id") == self._sub_id:
             event = msg.get("event") or {}
-            confirm_id = event.get("confirm_id")
+            confirm_id = event.get("hass_confirm_id")
             if confirm_id:
                 self._send({"type": "mobile_app/push_notification_confirm",
                             "webhook_id": self._webhook_id, "confirm_id": confirm_id})

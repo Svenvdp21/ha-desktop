@@ -213,6 +213,21 @@ NL = {
         "Bij sluiten op de achtergrond blijven draaien (systeemvak)",
     "Your desktop has no system tray.": "Je bureaublad heeft geen systeemvak.",
     "Start at login (hidden)": "Starten bij inloggen (verborgen)",
+    "Hardware acceleration (after restarting the app)": "Hardwareversnelling (na herstart van de app)",
+    "Turn this off if the page flickers or shows glitches. Uses more processor power. "
+    "Quit the app completely and open it again to apply.":
+        "Zet dit uit als de pagina flitst of beeldfouten toont. Kost meer processorkracht. "
+        "Sluit de app helemaal af en open hem opnieuw om het toe te passen.",
+    "Check for updates daily": "Dagelijks controleren op updates",
+    "Asks GitHub for the latest version number. Nothing about you or your Home Assistant is sent.":
+        "Vraagt GitHub om het nieuwste versienummer. Er gaat niets over jou of je Home Assistant mee.",
+    "Version {version}": "Versie {version}",
+    "Download version {version}": "Versie {version} downloaden",
+    "Install version {version} and restart": "Versie {version} installeren en herstarten",
+    "{app} {version} is ready. Click to install; the app restarts.":
+        "{app} {version} staat klaar. Klik om te installeren; de app start daarna opnieuw.",
+    "Update available": "Update beschikbaar",
+    "{app} {version} is available. Click to download.": "{app} {version} is beschikbaar. Klik om te downloaden.",
     "Tiles like in Home Assistant for your lights, switches and scenes, right from the system tray.":
         "Tegels zoals in Home Assistant voor je lampen, schakelaars en scènes, direct vanuit het systeemvak.",
     "Tiles: {tiles} · Sections: {sections}": "Tegels: {tiles} · Secties: {sections}",

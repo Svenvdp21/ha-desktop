@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtGui import QAction, QColor, QDesktopServices
 from PySide6.QtWebEngineCore import (
     QWebEngineCertificateError,
     QWebEngineLoadingInfo,
     QWebEnginePage,
     QWebEnginePermission,
     QWebEngineProfile,
+    QWebEngineScript,
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QMessageBox, QWidget
@@ -22,6 +25,20 @@ _GRANTED = {
     QWebEnginePermission.PermissionType.Notifications,
     QWebEnginePermission.PermissionType.MediaAudioCapture,
 }
+
+
+# Achtergrond van de pagina zelf; HA zet daar de kleur van het gekozen thema op.
+_BACKGROUND_JS = """
+[document.documentElement, document.body].filter(Boolean)
+    .map(e => getComputedStyle(e).backgroundColor)
+    .find(c => c.startsWith("rgb(")) || ""
+"""
+
+
+def css_rgb(text) -> QColor | None:
+    """Dekkende kleur uit getComputedStyle ("rgb(17, 17, 17)"), anders None."""
+    match = re.fullmatch(r"rgb\((\d+), (\d+), (\d+)\)", text or "")
+    return QColor(*map(int, match.groups())) if match else None
 
 
 def make_profile(parent) -> QWebEngineProfile:
@@ -91,6 +108,11 @@ class HaView(QWebEngineView):
         super().__init__(parent)
         self.config = config
         self.setPage(HaPage(profile, config, self))
+        # Zichtbaar zolang de pagina nog niet getekend is; standaard wit, wat flitst bij een donker thema.
+        self.page().setBackgroundColor(self.palette().window().color())
+        self.loadFinished.connect(self._sync_background)
+        # HA zet het thema pas na het laden en wisselt van pagina zonder te herladen; de titel verandert dan wel.
+        self.titleChanged.connect(self._sync_background)
         self.page().loadingChanged.connect(self._on_loading_changed)
         self.page().renderProcessTerminated.connect(self._on_crash)
         self.setZoomFactor(config.zoom)
@@ -117,6 +139,19 @@ class HaView(QWebEngineView):
         settings.triggered.connect(self.settings_requested)
         menu.addAction(settings)
         menu.exec(event.globalPos())
+
+    def _sync_background(self, *_args) -> None:
+        """Neem de achtergrondkleur van het HA-thema over."""
+        page = self.page()
+        # Een bevroren of weggegooide pagina niet wakker maken.
+        if page.lifecycleState() == QWebEnginePage.LifecycleState.Active:
+            page.runJavaScript(_BACKGROUND_JS, QWebEngineScript.ScriptWorldId.ApplicationWorld.value,
+                               self._set_background)
+
+    def _set_background(self, css) -> None:
+        page, color = self.page(), css_rgb(css)
+        if page and color and color != page.backgroundColor():
+            page.setBackgroundColor(color)
 
     def _on_loading_changed(self, info: QWebEngineLoadingInfo) -> None:
         if info.status() != QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus:

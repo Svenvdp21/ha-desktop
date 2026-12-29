@@ -17,9 +17,13 @@ from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QToolButton  # no
 
 from fake_ha import REGISTRY, STATES, TOKEN, WEBHOOK, FakeHA  # noqa: E402
 import ast  # noqa: E402
+import hashlib  # noqa: E402
 import json  # noqa: E402
 from unittest import mock  # noqa: E402
 
+from PySide6.QtNetwork import QHostAddress, QTcpServer  # noqa: E402
+
+from ha_desktop import __version__, updates  # noqa: E402
 from ha_desktop import designer as designer_module, i18n, icons, kwin, panel as panel_module  # noqa: E402
 from ha_desktop import settings as settings_module  # noqa: E402
 from ha_desktop.config import Config, normalize_url  # noqa: E402
@@ -144,6 +148,38 @@ class ConfigTests(unittest.TestCase):
           {"entity_id": "light.a", "name": "Lamp", "icon": "mdi:lamp"}, {"entity_id": "switch.b"}]},
         {"name": "", "icon": "", "entities": [{"entity_id": "scene.c"}]}]}"""
 
+    def test_upgrade_from_054_adds_hardware_acceleration(self):
+        old = {**json.loads(self.OLD), "quick_columns": 4, "quick_size": "compact"}  # alle velden van 0.5.4
+        path = Path(self.tmp.name) / "config.json"
+        path.write_text(json.dumps(old))
+        config = Config.load()
+        self.assertEqual({k: getattr(config, k) for k in old}, old)
+        self.assertIs(config.hardware_acceleration, True)
+        config.hardware_acceleration = False
+        config.save()
+        self.assertEqual(json.loads(path.read_text()), {**old, "hardware_acceleration": False, "check_updates": True, "update_notified": ""})
+        self.assertIs(Config.load().hardware_acceleration, False)
+
+    def test_hardware_acceleration_flag(self):
+        from ha_desktop.app import _apply_hardware_acceleration
+
+        path, key = Path(self.tmp.name) / "config.json", "QTWEBENGINE_CHROMIUM_FLAGS"
+        for text in (None, "{kapot", "[]", "{}", '{"hardware_acceleration": true}'):
+            if text is not None:
+                path.write_text(text)
+            with mock.patch.dict(os.environ, {key: "--foo"}):
+                _apply_hardware_acceleration()
+                self.assertEqual(os.environ[key], "--foo")
+            if text is not None:
+                self.assertEqual(path.read_text(), text)  # ook een kapot bestand blijft staan
+        path.write_text('{"hardware_acceleration": false}')
+        with mock.patch.dict(os.environ, {key: "--foo"}):
+            _apply_hardware_acceleration()
+            self.assertEqual(os.environ[key], "--foo --disable-gpu-compositing")
+            del os.environ[key]
+            _apply_hardware_acceleration()
+            self.assertEqual(os.environ[key], "--disable-gpu-compositing")
+
     def test_upgrade_keeps_everything(self):
         old, path = json.loads(self.OLD), Path(self.tmp.name) / "config.json"
         path.write_text(self.OLD)
@@ -159,7 +195,8 @@ class ConfigTests(unittest.TestCase):
         config.save()
         new = json.loads(path.read_text())
         self.assertEqual({k: v for k, v in new.items() if k in old}, old)
-        self.assertEqual(set(new) - set(old), {"quick_columns", "quick_size"})
+        self.assertEqual(set(new) - set(old), {"quick_columns", "quick_size", "hardware_acceleration",
+                                               "check_updates", "update_notified"})
 
     def test_invalid_appearance(self):
         old = json.loads(self.OLD)
@@ -306,6 +343,190 @@ class ServerTests(unittest.TestCase):
             wait_for(push.status_changed)
         self.assertIn("Webhook ID not found", push.detail)
         push.stop()
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["HA_DESKTOP_CONFIG_DIR"] = self.tmp.name
+        self.addCleanup(self.tmp.cleanup)
+        self.requests, self.answer = [], (200, {"tag_name": "v99.0.0"})
+        self.server = QTcpServer()
+        self.server.newConnection.connect(self._accept)
+        self.server.listen(QHostAddress.SpecialAddress.LocalHost, 0)
+        patcher = mock.patch.object(updates, "LATEST_URL", f"http://127.0.0.1:{self.server.serverPort()}/latest")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        _keep.append(self.server)
+
+    def _accept(self):
+        sock = self.server.nextPendingConnection()
+
+        def read():
+            self.requests.append(bytes(sock.readAll().data()).decode())
+            status, body = self.answer(self.requests[-1]) if callable(self.answer) else self.answer
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            sock.write(b"HTTP/1.1 %d X\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (status, len(data)) + data)
+            sock.disconnectFromHost()
+
+        sock.readyRead.connect(read)
+
+    def test_versions(self):
+        self.assertTrue(updates.is_newer("v0.5.10", "0.5.9"))
+        for other in ("0.5.9", "v0.5.8", "0.6.0-beta1", "0.6", "", None, 7, "1.0.0/../../x"):
+            self.assertFalse(updates.is_newer(other, "0.5.9"), other)
+
+    def test_check(self):
+        on, found = [True], []
+        checker = updates.UpdateChecker(lambda: on[0])
+        _keep.append(checker)
+        checker.available.connect(found.append)
+
+        def check(answer):
+            self.answer, before = answer, len(self.requests)
+            checker.check()
+            wait_until(lambda: len(self.requests) > before)
+            QTest.qWait(50)
+
+        # Fouten en rare antwoorden: stil blijven. Na een fout mag de volgende poging meteen.
+        check((403, {"message": "rate limit"}))
+        for body in (b"<html>", [], {}, {"tag_name": None}, {"tag_name": f"v{__version__}"}):
+            checker._last = 0
+            check((200, body))
+        self.assertEqual(found, [])
+        checker._last = 0
+        check((200, {"tag_name": "v99.0.0"}))
+        self.assertEqual(found, ["99.0.0"])
+        # Verstuurt geen versie, systeem of adres van Home Assistant.
+        self.assertIn("user-agent: ha-desktop\r\n", self.requests[-1].lower())
+        # Hooguit één keer per dag, en niet als het vinkje uit staat.
+        count = len(self.requests)
+        checker.check()
+        on[0], checker._last = False, 0
+        checker.check()
+        QTest.qWait(50)
+        self.assertEqual(len(self.requests), count)
+        # Automatisch na het starten.
+        on[0] = True
+        with mock.patch.object(updates, "FIRST_CHECK_MS", 1):
+            checker.start()
+        wait_until(lambda: len(found) == 2)
+        checker._timer.stop()
+
+    def test_one_notification_per_version(self):
+        from ha_desktop import app as app_module
+
+        fake = app_module.HaDesktop.__new__(app_module.HaDesktop)
+        fake.config, fake.notifier = Config(server_url="http://ha.example"), mock.Mock()
+        fake.updates, fake.quitting = mock.Mock(ready=None), False
+        fake._dialog = object()  # Instellingen staat open: later opnieuw, nu niets opslaan
+        with mock.patch.object(app_module.QTimer, "singleShot") as later:
+            fake._update_available("99.0.0")
+        fake.notifier.show.assert_not_called()
+        self.assertFalse((Path(self.tmp.name) / "config.json").exists())
+        fake._dialog = None
+        later.call_args.args[1]()
+        fake._update_available("99.0.0")
+        fake.notifier.show.assert_called_once()
+        self.assertEqual(Config.load().update_notified, "99.0.0")
+        url = fake.notifier.show.call_args.args[2]
+        self.assertEqual(url, "https://github.com/Svenvdp21/ha-desktop/releases/tag/v99.0.0")
+        with mock.patch.object(app_module.QDesktopServices, "openUrl") as opened:
+            fake.open_target(url)
+        self.assertEqual(opened.call_args.args[0].toString(), url)
+        fake._update_available("99.0.1")
+        self.assertEqual(fake.notifier.show.call_count, 2)
+
+        # Installer staat klaar: klik start hem en sluit de app, tenzij er een venster openstaat.
+        fake.updates.ready = Path("setup.exe")
+        fake._update_available("99.0.2")
+        target = fake.notifier.show.call_args.args[2]
+        with mock.patch.object(fake, "quit", create=True) as quit_app, \
+                mock.patch.object(app_module.QDesktopServices, "openUrl") as opened:
+            fake._dialog = mock.Mock()
+            fake.open_target(target)
+            fake.updates.launch_installer.assert_not_called()
+            fake._dialog = None
+            fake.updates.launch_installer.return_value = False
+            fake.open_target(target)
+            quit_app.assert_not_called()
+            opened.assert_called_once()
+            fake.updates.launch_installer.return_value = True
+            fake.open_target(target)
+            quit_app.assert_called_once()
+
+    def test_download_installer(self):
+        name = "HomeAssistantDesktop-99.0.0-windows-x64-setup.exe"
+        folder, data = Path(self.tmp.name) / "updates", b"installer" * 50_000
+        folder.mkdir()
+        old = folder / "HomeAssistantDesktop-0.0.1-windows-x64-setup.exe.part"
+        other = folder / "van-iemand-anders.exe"
+        old.write_bytes(b"x")
+        other.write_bytes(b"x")
+        digest = hashlib.sha256(data).hexdigest()
+
+        def release(value):
+            return {"tag_name": "v99.0.0", "assets": [None, {"name": name, "digest": value}]}
+
+        base = f"http://127.0.0.1:{self.server.serverPort()}/"
+        with mock.patch.object(updates, "can_install", return_value=True), \
+                mock.patch.object(updates, "cache_dir", return_value=Path(self.tmp.name)), \
+                mock.patch.object(updates, "RELEASES_URL", base):
+            checker = updates.UpdateChecker(lambda: True)
+            _keep.append(checker)
+            for value, body, count, ok in (
+                    (None, data, 1, False),  # GitHub geeft geen controlegetal: niet zelf installeren
+                    ("sha256:" + "0" * 64, data, 2, False),
+                    (f"sha256:{digest}", data, 2, True),
+                    (f"sha256:{digest}", data, 1, True)):  # staat er al: niet nog eens ophalen
+                self.requests.clear()
+                self.answer = lambda r, v=value, b=body: (200, b if "/download/" in r else release(v))
+                checker._last = 0
+                QTimer.singleShot(0, checker.check)
+                self.assertEqual(wait_for(checker.available)[0], "99.0.0")
+                self.assertEqual((len(self.requests), checker.ready is not None), (count, ok))
+                self.assertEqual((folder / name).exists(), ok)
+                if count == 2:
+                    self.assertIn(f"/download/v99.0.0/{name} ", self.requests[1])
+            self.assertEqual({p.name for p in folder.iterdir()}, {name, other.name})
+            # Na het ophalen aangepast bestand wordt niet gestart.
+            with mock.patch.object(updates, "QProcess") as process:
+                start = process.return_value.startDetached
+                start.return_value = (True, 1)
+                (folder / name).write_bytes(b"anders")
+                self.assertFalse(checker.launch_installer())
+                start.assert_not_called()
+                (folder / name).write_bytes(data)
+                checker.ready = folder / name
+                self.assertTrue(checker.launch_installer())
+                start.assert_called_once()
+
+    def test_settings_show_update(self):
+        for frozen, notified in ((True, "99.0.0"), (True, __version__), (False, "99.0.0")):
+            config = Config(server_url="http://ha.example", update_notified=notified)
+            push = PushClient(config)
+            with mock.patch.object(sys, "frozen", frozen, create=True):
+                dialog = SettingsDialog(config, HaApi(config), FakeTokens(), push, True)
+            _keep.extend([push, dialog])
+            self.assertEqual(dialog.check_updates.isHidden(), not frozen)
+            self.assertIn(__version__, dialog.version.text())
+            self.assertEqual("releases/tag/v99.0.0" in dialog.version.text(), frozen and notified == "99.0.0")
+            if frozen and notified == "99.0.0":
+                dialog.show()
+                dialog.grab().save(os.environ.get("SHOT_DIR", self.tmp.name) + "/settings-update.png")
+                with mock.patch.object(sys, "frozen", True, create=True):
+                    ready = SettingsDialog(config, HaApi(config), FakeTokens(), push, True, update_ready=True)
+                _keep.append(ready)
+                clicked = []
+                ready.install_update.connect(lambda: clicked.append(True))
+                self.assertIn(updates.INSTALL_TARGET, ready.version.text())
+                ready.token_form.busy.show()
+                ready._version_link(updates.INSTALL_TARGET)
+                self.assertEqual(clicked, [])  # bezig met registreren
+                ready.token_form.busy.hide()
+                ready._version_link(updates.INSTALL_TARGET)
+                self.assertEqual(clicked, [True])
+            dialog.reject()
 
 
 class QuickHelperTests(unittest.TestCase):
@@ -591,16 +812,20 @@ class QuickTests(unittest.TestCase):
         dialog._quick = []
         dialog._columns, dialog._size = 3, "compact"
         dialog.close_to_tray.setChecked(False)
+        dialog.hardware.setChecked(False)
+        dialog.check_updates.setChecked(False)
         dialog.notify_enabled.setChecked(True)
         with mock.patch.object(settings_module, "set_autostart"):
             dialog._save()  # zonder token mislukt dat; annuleren laat alles dan zoals het was
             self.assertEqual((config.quick_layout, config.close_to_tray, changed), (self.LAYOUT, True, []))
             self.assertEqual((config.quick_columns, config.quick_size), (2, "normal"))
+            self.assertTrue(config.hardware_acceleration and config.check_updates)
             dialog.notify_enabled.setChecked(False)
             dialog._save()
         self.assertEqual((config.quick_layout, config.close_to_tray, changed), ([], False, [True]))
         self.assertEqual((config.quick_columns, config.quick_size), (3, "compact"))
         self.assertEqual(Config.load().quick_layout, [])
+        self.assertFalse(Config.load().hardware_acceleration or Config.load().check_updates)
 
     def test_new_server_forgets_layout(self):
         config = Config(server_url="http://oud.example", quick_layout=self.LAYOUT)
@@ -1102,6 +1327,25 @@ class MemoryTests(unittest.TestCase):
         self.assertFalse(win._discard_timer.isActive())
         win.hide()
         win.view.setPage(None)
+
+    def test_background_follows_theme(self):
+        from ha_desktop.webview import HaView, css_rgb, make_profile
+
+        self.assertEqual(css_rgb("rgb(17, 18, 19)"), QColor(17, 18, 19))
+        for other in (None, "", "rgba(0, 0, 0, 0)", "color(srgb 0 0 0)"):
+            self.assertIsNone(css_rgb(other))
+        view = HaView(Config(server_url="http://ha.example"), make_profile(app))
+        _keep.append(view)
+        page = view.page()
+        self.assertEqual(page.backgroundColor(), view.palette().window().color())
+        view.show()
+        view.setHtml("<html style='background:#111213'><title>a</title></html>")
+        wait_until(lambda: page.backgroundColor() == QColor("#111213"), 15000)
+        # Ander thema, zonder te herladen: volgt bij de volgende paginawissel (nieuwe titel).
+        page.runJavaScript("document.documentElement.style.background = '#204060'; document.title = 'b'")
+        wait_until(lambda: page.backgroundColor() == QColor("#204060"))
+        view.hide()
+        view.setPage(None)
 
     def test_waiting_notifications_capped(self):
         from ha_desktop import notifier as notifier_module

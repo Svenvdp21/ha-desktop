@@ -43,7 +43,15 @@ Name: "{autodesktop}\Home Assistant Desktop"; Filename: "{app}\ha-desktop.exe"; 
 
 [Run]
 Filename: "{app}\ha-desktop.exe"; Description: "{cm:LaunchProgram,Home Assistant Desktop}"; Flags: nowait postinstall skipifsilent
+; Update vanuit de app zelf (updates.py): na de stille installatie weer starten.
+Filename: "{app}\ha-desktop.exe"; Flags: nowait; Check: RelaunchAfterUpdate
 
 [Registry]
 ; Autostart-waarde die de app zelf kan aanmaken, opruimen bij verwijderen.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "com.nordicnode.HADesktop"; Flags: uninsdeletevalue dontcreatekey
+
+[Code]
+function RelaunchAfterUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;

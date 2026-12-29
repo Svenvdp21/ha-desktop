@@ -9,8 +9,8 @@ import logging
 import os
 import sys
 
-from PySide6.QtCore import QLibraryInfo, QLocale, QRect, QSize, QTimer, QTranslator, Qt
-from PySide6.QtGui import QAction, QCursor, QKeySequence, QShortcut
+from PySide6.QtCore import QLibraryInfo, QLocale, QRect, QSize, QTimer, QTranslator, QUrl, Qt
+from PySide6.QtGui import QAction, QCursor, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWidgets import (
@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from ha_desktop import APP_ID, APP_NAME, __version__, kwin
-from ha_desktop.config import Config, TokenStore
+from ha_desktop.config import Config, TokenStore, hardware_acceleration_enabled
 from ha_desktop.designer import LayoutEditor
 from ha_desktop.haapi import HaApi
 from ha_desktop.i18n import _, language
@@ -41,6 +41,9 @@ from ha_desktop.push import PushClient
 from ha_desktop.quick import QuickClient, entity_name, rename_tile
 from ha_desktop.resources import app_icon
 from ha_desktop.settings import SettingsDialog
+from ha_desktop.updates import (
+    INSTALL_TARGET, RELEASES_URL, SOFTWARE_FLAG, UpdateChecker, release_url, self_updating,
+)
 from ha_desktop.webview import HaView, make_profile
 
 log = logging.getLogger(__name__)
@@ -290,6 +293,10 @@ class HaDesktop:
         self.push.notification.connect(self._on_notification)
         self.push.status_changed.connect(self._on_push_status)
         self.quick.call_failed.connect(lambda message: self.notifier.show(APP_NAME, message))
+        self.updates = UpdateChecker(lambda: self.config.check_updates and self.config.is_configured, qapp)
+        self.updates.available.connect(self._update_available)
+        if self_updating():
+            self.updates.start()
         self.profile.setNotificationPresenter(self._present_web_notification)
         if sys.platform == "darwin":
             # Klik op het Dock-icoon: verborgen venster weer tonen.
@@ -379,6 +386,12 @@ class HaDesktop:
         QTimer.singleShot(0, lambda: self._dialog_open() or self.panel.popup(anchor))
 
     def open_target(self, target: str) -> None:
+        if target == INSTALL_TARGET:
+            self.install_update()
+            return
+        if target.startswith(RELEASES_URL):
+            QDesktopServices.openUrl(QUrl(target))
+            return
         self.show_window()
         if self.config.is_configured:
             self.window.show_browser(target)
@@ -388,7 +401,10 @@ class HaDesktop:
             return
         self.show_window()
         dialog = SettingsDialog(self.config, self.api, self.tokens, self.push,
-                                self.tray is not None, self.window)
+                                self.tray is not None, self.window,
+                                update_ready=self.updates.ready is not None)
+        install = []
+        dialog.install_update.connect(lambda: install.append(True))
         dialog.change_server.connect(self.change_server)
         dialog.open_path.connect(self.open_target)
         dialog.notifications_changed.connect(self.restart_push)
@@ -396,6 +412,8 @@ class HaDesktop:
         dialog.quick_changed.connect(self.restart_quick)
         self._run_dialog(dialog)
         dialog.deleteLater()
+        if install:
+            self.install_update()
 
     def design_quick(self) -> None:
         """Potlood in de snelbediening: de ontwerper zonder omweg; OK bewaart meteen."""
@@ -465,6 +483,8 @@ class HaDesktop:
         self.restart_quick()
 
     def quit(self) -> None:
+        if self.quitting:
+            return  # bijv. de installer die ook nog vraagt om te sluiten
         self.quitting = True
         self.push.stop()
         self.quick.stop()
@@ -498,6 +518,31 @@ class HaDesktop:
     def _on_notification(self, event: dict) -> None:
         self.notifier.show(str(event.get("title") or ""), str(event.get("message") or ""),
                            notification_target(event))
+
+    def _update_available(self, version: str) -> None:
+        """Eén melding per versie; daarna staat hij nog in Instellingen."""
+        if version == self.config.update_notified:
+            return
+        if self._dialog is not None:
+            # Een open venster kan halverwege een wijziging zijn; dan niet opslaan.
+            QTimer.singleShot(60_000, lambda: self._update_available(version))
+            return
+        self.config.update_notified = version
+        self.config.save()
+        if self.updates.ready:
+            text, target = _("{app} {version} is ready. Click to install; the app restarts."), INSTALL_TARGET
+        else:
+            text, target = _("{app} {version} is available. Click to download."), release_url(version)
+        self.notifier.show(_("Update available"), text.format(app=APP_NAME, version=version), target)
+
+    def install_update(self) -> None:
+        # Niet afsluiten onder een open venster: dat kan niet-bewaarde wijzigingen hebben.
+        if self.quitting or self._dialog_open() or QApplication.activeModalWidget():
+            return
+        if self.updates.launch_installer():
+            self.quit()
+        else:
+            QDesktopServices.openUrl(QUrl(f"{RELEASES_URL}latest"))
 
     def _on_push_status(self, state: str, detail: str) -> None:
         if self.tray:
@@ -545,6 +590,13 @@ def _userns_restricted() -> bool:
         return False
 
 
+def _apply_hardware_acceleration() -> None:
+    """Moet vóór QApplication: Chromium leest de vlaggen maar één keer."""
+    if not hardware_acceleration_enabled():
+        flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = f"{flags} {SOFTWARE_FLAG}".strip()
+
+
 def _self_test(qapp: QApplication) -> int:
     """Controleert of een gebundelde build compleet is (gebruikt in CI)."""
     from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -583,6 +635,7 @@ def main(argv: list[str]) -> int:
 
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
 
+    _apply_hardware_acceleration()
     qapp = QApplication([argv[0], *qt_args])
     qapp.setApplicationName("ha-desktop")
     qapp.setApplicationDisplayName(APP_NAME)

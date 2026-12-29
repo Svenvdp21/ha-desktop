@@ -71,6 +71,11 @@ class Config:
     # Uiterlijk van het paneel; ongeldige waarden vangt quick.clean_columns/clean_size op.
     quick_columns: int = 2
     quick_size: str = "normal"
+    # Uit: webpagina's via de processor samenstellen, tegen beeldfouten door videodrivers.
+    hardware_acceleration: bool = True
+    # Dagelijks op GitHub kijken (updates.py), en de laatste versie waarvoor al een melding kwam.
+    check_updates: bool = True
+    update_notified: str = ""
 
     @classmethod
     def load(cls) -> "Config":
@@ -112,6 +117,15 @@ class Config:
 
     def trusts(self, host: str) -> bool:
         return host in self.trusted_hosts
+
+
+def hardware_acceleration_enabled() -> bool:
+    """Lees alleen deze instelling, vóór Qt start. Verplaatst of schrijft nooit iets, anders dan Config.load()."""
+    try:
+        raw = json.loads((config_dir() / "config.json").read_text())
+    except (OSError, ValueError):
+        return True
+    return not (isinstance(raw, dict) and raw.get("hardware_acceleration") is False)
 
 
 def normalize_url(text: str) -> list[str]:

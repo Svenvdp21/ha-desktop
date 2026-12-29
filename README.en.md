@@ -250,9 +250,29 @@ enter it again.
 </details>
 
 <details>
+<summary><b>The page flickers or shows glitches</b></summary>
+
+Turn off **Hardware acceleration** in the settings, choose **Quit** in the system tray and open
+the app again. This does use more processor power.
+</details>
+
+<details>
 <summary><b>I keep having to log in</b></summary>
 
 Tick **Keep me logged in** on the login page.
+</details>
+
+<details>
+<summary><b>How do I get updates?</b></summary>
+
+- **Windows:** the app checks GitHub once a day and downloads a new version in advance (about
+  125 MB). Click the notification to install it; the app then restarts by itself.
+- **macOS, AppImage and .deb:** you get the same notification, but a click opens the download page.
+  You install it yourself.
+- **Fedora:** through `dnf upgrade`, if you added the repo. The app itself doesn't check then.
+
+The app sends nothing about you or your Home Assistant; GitHub does see your IP address. You can
+turn this off under *Settings → Check for updates daily*.
 </details>
 
 <details>

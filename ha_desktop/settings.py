@@ -8,7 +8,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QUrl, Qt, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -24,12 +25,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ha_desktop import APP_ID, APP_NAME
+from ha_desktop import APP_ID, APP_NAME, __version__
 from ha_desktop.config import Config, _xdg
 from ha_desktop.designer import LayoutEditor
 from ha_desktop.i18n import N_, _
 from ha_desktop.onboarding import DEVICE_HELP, TOKEN_HELP, TokenForm, _wrap
 from ha_desktop.quick import clean_layout
+from ha_desktop.updates import INSTALL_TARGET, is_newer, release_url, self_updating
 
 STATE_TEXT = {
     "connected": ("#2a2", N_("● Connected — notifications are coming in")),
@@ -123,8 +125,10 @@ class SettingsDialog(QDialog):
     notifications_changed = Signal()
     # Indeling of token van de snelbediening veranderd.
     quick_changed = Signal()
+    install_update = Signal()
 
-    def __init__(self, config: Config, api, tokens, push, tray_available: bool, parent=None) -> None:
+    def __init__(self, config: Config, api, tokens, push, tray_available: bool, parent=None,
+                 update_ready: bool = False) -> None:
         super().__init__(parent)
         self.setWindowTitle(_("Settings — {app}").format(app=APP_NAME))
         self.setMinimumWidth(520)
@@ -198,6 +202,26 @@ class SettingsDialog(QDialog):
         self.autostart.setChecked(autostart_enabled())
         col.addWidget(self.close_to_tray)
         col.addWidget(self.autostart)
+        self.hardware = QCheckBox(_("Hardware acceleration (after restarting the app)"))
+        self.hardware.setToolTip(_("Turn this off if the page flickers or shows glitches. Uses more processor "
+                                   "power. Quit the app completely and open it again to apply."))
+        self.hardware.setChecked(config.hardware_acceleration)
+        col.addWidget(self.hardware)
+        self.check_updates = QCheckBox(_("Check for updates daily"))
+        self.check_updates.setToolTip(_("Asks GitHub for the latest version number. "
+                                        "Nothing about you or your Home Assistant is sent."))
+        self.check_updates.setChecked(config.check_updates)
+        self.check_updates.setVisible(self_updating())  # anders regelt dnf het
+        col.addWidget(self.check_updates)
+        text = _("Version {version}").format(version=__version__)
+        if self_updating() and is_newer(config.update_notified):
+            link = _("Install version {version} and restart") if update_ready else _("Download version {version}")
+            target = INSTALL_TARGET if update_ready else release_url(config.update_notified)
+            text += f" · <a href='{target}'>{link.format(version=config.update_notified)}</a>"
+        self.version = _wrap(text)
+        self.version.setOpenExternalLinks(False)
+        self.version.linkActivated.connect(self._version_link)
+        col.addWidget(self.version)
         layout.addWidget(window)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -259,6 +283,13 @@ class SettingsDialog(QDialog):
             self.quick_changed.emit()  # al bewaard, ook als je hierna annuleert
         editor.deleteLater()
 
+    def _version_link(self, target: str) -> None:
+        if target != INSTALL_TARGET:
+            QDesktopServices.openUrl(QUrl(target))
+        elif self.token_form.busy.isHidden():  # niet midden in een registratie
+            self.install_update.emit()
+            self.reject()
+
     def _open_token_page(self) -> None:
         self.open_path.emit("/profile/security")
         self.reject()
@@ -276,6 +307,8 @@ class SettingsDialog(QDialog):
     def _apply(self) -> None:
         """Pas pas toe als opslaan lukt; na een mislukte registratie kun je nog annuleren."""
         self.config.close_to_tray = self.close_to_tray.isChecked()
+        self.config.hardware_acceleration = self.hardware.isChecked()
+        self.config.check_updates = self.check_updates.isChecked()
         self.config.quick_layout = self._quick
         self.config.quick_columns, self.config.quick_size = self._columns, self._size
 
