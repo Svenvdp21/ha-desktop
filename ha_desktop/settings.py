@@ -6,6 +6,7 @@ import copy
 import os
 import shutil
 import sys
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QUrl, Qt, Signal
@@ -24,8 +25,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
-from ha_desktop import APP_ID, APP_NAME, __version__
+from ha_desktop import APP_ID, APP_NAME, __version__, repo
 from ha_desktop.config import Config, _xdg
 from ha_desktop.designer import LayoutEditor
 from ha_desktop.i18n import N_, _
@@ -222,6 +224,14 @@ class SettingsDialog(QDialog):
         self.version.setOpenExternalLinks(False)
         self.version.linkActivated.connect(self._version_link)
         col.addWidget(self.version)
+        self.repo_text = _wrap("")
+        self.repo_button = QPushButton(_("Add update source…"))
+        self.repo_button.clicked.connect(self._add_repo)
+        row = QHBoxLayout()
+        row.addWidget(self.repo_text, 1)
+        row.addWidget(self.repo_button)
+        col.addLayout(row)
+        self._show_repo()
         layout.addWidget(window)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -282,6 +292,35 @@ class SettingsDialog(QDialog):
         if editor.token_saved:
             self.quick_changed.emit()  # al bewaard, ook als je hierna annuleert
         editor.deleteLater()
+
+    def _show_repo(self, error: str = "") -> None:
+        """Alleen voor de Fedora-rpm: komen updates al binnen via Discover en dnf?"""
+        rpm = repo.rpm_on_fedora()
+        added = rpm and repo.has_repo()
+        self.repo_text.setVisible(rpm)
+        self.repo_button.setVisible(rpm and not added and repo.can_add())
+        self.repo_button.setEnabled(True)
+        if added:
+            self.repo_text.setText(_("Updates arrive through Discover, Software or dnf."))
+            return
+        text = error or _("Add the COPR source to get updates through Discover, Software or dnf. "
+                          "Your system asks for your password.")
+        if error or not repo.can_add():
+            text += f"<br><code>sudo {' '.join(repo.COMMAND)}</code>"
+            self.repo_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.repo_text.setText(text)
+
+    def _add_repo(self) -> None:
+        self.repo_button.setEnabled(False)
+        self.repo_text.setText(_("Adding the update source…"))
+
+        def done(code: int, detail: str) -> None:
+            if not isValid(self):
+                return  # venster intussen gesloten
+            failed = code not in (0, repo.DISMISSED)
+            self._show_repo(_("Adding failed: {error}").format(error=escape(detail or str(code))) if failed else "")
+
+        repo.add_repo(done)
 
     def _version_link(self, target: str) -> None:
         if target != INSTALL_TARGET:

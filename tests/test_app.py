@@ -23,7 +23,7 @@ from unittest import mock  # noqa: E402
 
 from PySide6.QtNetwork import QHostAddress, QTcpServer  # noqa: E402
 
-from ha_desktop import __version__, updates  # noqa: E402
+from ha_desktop import __version__, repo, updates  # noqa: E402
 from ha_desktop import designer as designer_module, i18n, icons, kwin, panel as panel_module  # noqa: E402
 from ha_desktop import settings as settings_module  # noqa: E402
 from ha_desktop.config import Config, normalize_url  # noqa: E402
@@ -527,6 +527,88 @@ class UpdateTests(unittest.TestCase):
                 ready._version_link(updates.INSTALL_TARGET)
                 self.assertEqual(clicked, [True])
             dialog.reject()
+
+
+@unittest.skipIf(sys.platform == "win32", "alleen Fedora")
+class RepoTests(unittest.TestCase):
+    # Zoals "dnf copr enable" het bestand schrijft.
+    COPR = """[copr:copr.fedorainfracloud.org:svenvdp21:ha-desktop]
+name=Copr repo for ha-desktop owned by svenvdp21
+baseurl=https://download.copr.fedorainfracloud.org/results/svenvdp21/ha-desktop/fedora-$releasever-$basearch/
+enabled=1
+"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        os.environ["HA_DESKTOP_CONFIG_DIR"] = self.tmp.name
+        for name, value in (("REPO_DIR", self.dir), ("rpm_on_fedora", lambda: True)):
+            patcher = mock.patch.object(repo, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_has_repo(self):
+        self.assertFalse(repo.has_repo())
+        (self.dir / "a.repo").write_text("kapot")
+        (self.dir / "b.repo").write_text("[fedora]\nbaseurl=https://example.org/%x\n")
+        self.assertFalse(repo.has_repo())
+        (self.dir / "c.repo").write_text(self.COPR.replace("enabled=1", "enabled=0"))
+        self.assertFalse(repo.has_repo())
+        (self.dir / "c.repo").write_text(self.COPR)
+        self.assertTrue(repo.has_repo())
+        (self.dir / "c.repo").write_text("[ha]\nbaseurl=https://svenvdp21.github.io/ha-desktop/f44\n")
+        self.assertTrue(repo.has_repo())
+
+    def _dialog(self):
+        config = Config(server_url="http://ha.example")
+        push = PushClient(config)
+        dialog = SettingsDialog(config, HaApi(config), FakeTokens(), push, True)
+        _keep.extend([push, dialog])
+        return dialog
+
+    def _pkexec(self, script):
+        path = self.dir / "pkexec"
+        path.write_text("#!/bin/sh\n" + script)
+        path.chmod(0o755)
+        return mock.patch.multiple(repo, PKEXEC=path, DNF=path)
+
+    def test_add(self):
+        with self._pkexec(f"echo \"$@\" > '{self.dir}/args'\ncat > '{self.dir}/c.repo' <<'E'\n{self.COPR}E\n"):
+            dialog = self._dialog()
+            self.assertFalse(dialog.repo_button.isHidden())
+            dialog.show()
+            dialog.grab().save(os.environ.get("SHOT_DIR", self.tmp.name) + "/settings-repo.png")
+            dialog.repo_button.click()
+            self.assertFalse(dialog.repo_button.isEnabled())
+            wait_until(dialog.repo_button.isHidden)
+        self.assertEqual((self.dir / "args").read_text(), f"{self.dir}/pkexec copr enable -y svenvdp21/ha-desktop\n")
+        self.assertIn("Updates arrive", dialog.repo_text.text())
+        dialog.reject()
+
+    def test_cancel_and_failure(self):
+        for script, expected, absent in (("exit 126", "password", "sudo"),
+                                         ("echo 'geen <b>net'; exit 1", "geen &lt;b&gt;net", "password")):
+            with self._pkexec(script):
+                dialog = self._dialog()
+                dialog.repo_button.click()
+                wait_until(dialog.repo_button.isEnabled)
+                self.assertFalse(dialog.repo_button.isHidden())
+                self.assertIn(expected, dialog.repo_text.text())
+                self.assertNotIn(absent, dialog.repo_text.text())
+        # Venster dicht terwijl het nog loopt: geen crash, dnf mag afmaken.
+        with self._pkexec(f"sleep 0.2; touch '{self.dir}/klaar'"):
+            dialog = self._dialog()
+            dialog.repo_button.click()
+            dialog.reject()
+            dialog.deleteLater()
+            wait_until((self.dir / "klaar").exists)
+            QTest.qWait(50)
+
+    def test_hidden_elsewhere(self):
+        with mock.patch.object(repo, "rpm_on_fedora", return_value=False):
+            dialog = self._dialog()
+        self.assertTrue(dialog.repo_button.isHidden() and dialog.repo_text.isHidden())
 
 
 class QuickHelperTests(unittest.TestCase):

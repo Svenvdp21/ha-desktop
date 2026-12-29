@@ -269,7 +269,8 @@ Tick **Keep me logged in** on the login page.
   125 MB). Click the notification to install it; the app then restarts by itself.
 - **macOS, AppImage and .deb:** you get the same notification, but a click opens the download page.
   You install it yourself.
-- **Fedora:** through `dnf upgrade`, if you added the repo. The app itself doesn't check then.
+- **Fedora:** through Discover, Software or `dnf upgrade`, if you added the repo. You can also do that in
+  the app: *Settings → Add update source*. The app itself doesn't check.
 
 The app sends nothing about you or your Home Assistant; GitHub does see your IP address. You can
 turn this off under *Settings → Check for updates daily*.

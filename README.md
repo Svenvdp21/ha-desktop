@@ -270,7 +270,8 @@ Vink op de loginpagina **Ingelogd blijven** aan.
   125 MB). Klik op de melding om te installeren; de app start daarna vanzelf opnieuw.
 - **macOS, AppImage en .deb:** je krijgt dezelfde melding, maar een klik opent de downloadpagina.
   Installeren doe je zelf.
-- **Fedora:** via `dnf upgrade`, als je de repo hebt toegevoegd. De app controleert dan zelf niet.
+- **Fedora:** via Discover, Software of `dnf upgrade`, als je de repo hebt toegevoegd. Dat kan ook in de
+  app: *Instellingen → Updatebron toevoegen*. De app controleert zelf niet.
 
 De app stuurt niets over jou of je Home Assistant mee; GitHub ziet wel je IP-adres. Uitzetten kan
 bij *Instellingen → Dagelijks controleren op updates*.

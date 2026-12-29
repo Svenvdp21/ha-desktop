@@ -223,6 +223,13 @@ NL = {
         "Vraagt GitHub om het nieuwste versienummer. Er gaat niets over jou of je Home Assistant mee.",
     "Version {version}": "Versie {version}",
     "Download version {version}": "Versie {version} downloaden",
+    "Add update source…": "Updatebron toevoegen…",
+    "Updates arrive through Discover, Software or dnf.": "Updates komen binnen via Discover, Software of dnf.",
+    "Add the COPR source to get updates through Discover, Software or dnf. Your system asks for your password.":
+        "Voeg de COPR-bron toe om updates te krijgen via Discover, Software of dnf. "
+        "Je systeem vraagt om je wachtwoord.",
+    "Adding the update source…": "Updatebron toevoegen…",
+    "Adding failed: {error}": "Toevoegen mislukt: {error}",
     "Install version {version} and restart": "Versie {version} installeren en herstarten",
     "{app} {version} is ready. Click to install; the app restarts.":
         "{app} {version} staat klaar. Klik om te installeren; de app start daarna opnieuw.",
