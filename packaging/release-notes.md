@@ -1,12 +1,23 @@
 ## ✨ New / Nieuw
 
-**Rename tiles:** right-click a tile in the quick controls to give it your own name, or use the
-new Rename button in the designer. Leave the name empty to use the one from Home Assistant
-again. On KDE Plasma the panel now recovers if its placement script was replaced.
+**Notifications keep arriving:** after the first notification, Home Assistant closed the connection
+within 10 seconds and later ones were lost. That is fixed.
+**Updates:** the app checks GitHub once a day. On Windows it downloads the new version and installs
+it after one click; on macOS, AppImage and .deb the notification opens the download page. On Fedora
+you can add the COPR update source from Settings.
+**Display:** the background now follows your Home Assistant theme instead of white. If the page still
+flickers, turn off the new Hardware acceleration setting.
 
-**Tegels hernoemen:** klik met rechts op een tegel in de snelbediening om hem een eigen naam te
-geven, of gebruik de nieuwe knop Hernoemen in de ontwerper. Laat de naam leeg voor de naam uit
-Home Assistant. Op KDE Plasma herstelt het paneel zich nu als het plaatsingsscript vervangen was.
+**Meldingen blijven binnenkomen:** na de eerste melding verbrak Home Assistant de verbinding binnen
+10 seconden, waardoor latere meldingen wegvielen. Dat is opgelost.
+**Updates:** de app kijkt één keer per dag op GitHub. Op Windows haalt hij de nieuwe versie op en
+installeert die na één klik; op macOS, AppImage en .deb opent de melding de downloadpagina. Op Fedora
+voeg je de COPR-updatebron toe vanuit Instellingen.
+**Beeld:** de achtergrond volgt nu je Home Assistant-thema in plaats van wit. Flitst de pagina nog?
+Zet dan de nieuwe instelling Hardwareversnelling uit.
+
+**Using 0.5.4 or older? Install this version yourself once.**
+**Heb je 0.5.4 of ouder? Installeer deze versie dan één keer zelf.**
 
 ## 📦 Downloads
 
